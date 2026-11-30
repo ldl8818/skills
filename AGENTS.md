@@ -1,64 +1,53 @@
-# Skills 仓库开发规则
+# AGENTS.md
 
-本仓库公开发布在 `github.com/ldl8818/skills`，按独立 Skill 分发。本文只补充项目约定；通用授权、Git 和协作规则沿用全局配置。
+本仓库公开发布在 `github.com/ldl8818/skills`，按独立 Skill 分发，面向所有本地 AI Agent 共用（`CLAUDE.md` 单跳指向本文件）。全局偏好与通用 Git 规则遵循用户级配置，本文件仅规定本仓特有的目录边界、公开内容红线、Skill 路由／冻结维护规范与验收标准。
 
-## 工作入口
+## 仓库结构
 
-- [README.md](README.md)：Skill 清单与用途；各 Skill 的 `SKILL.md`、`README.md` 提供模块约定、安装和验证入口，按任务读取。
-- `commands/`：显式调用的普通命令文档，与独立 Skills 分开维护，不加入 Skill 自动发现。
-- [ROADMAP.md](ROADMAP.md)：施工与接力状态，不在本文记录版本现状、待办或验证历史。
-- 根 `AGENTS.md` 是规则真身，`CLAUDE.md` 保持指向它的单跳相对软链；修改子目录时同时遵循适用的 `AGENTS.md`。
-- 本地定制冻结 Skills：更新、恢复或选择性合并前读 [冻结版本维护](skill-manager/references/冻结版本维护.md)，保留许可与来源信息。
-- 新机引导位于 `self-improving/mac-environment-migration/`，范围与检查入口见该目录的 [AGENTS.md](self-improving/mac-environment-migration/AGENTS.md)。
+| 路径 | 职责与内容 | 维护约束 |
+| --- | --- | --- |
+| `README.md` | 人类阅读入口：Skill 清单、退役清理、独立版本标签与命令说明 | 变更 Skill 清单或分发入口时同步更新 |
+| `ROADMAP.md` | 施工与接力状态 | 版本现状、待办与验证历史只留于此，不写入 `AGENTS.md` |
+| `<Skill名>/` | 独立 Skill 目录（含 `SKILL.md`、`README.md`、脚本与测试） | 各自独立分发，按需读取对应子目录文档 |
+| `commands/` | 显式调用的普通命令文档（如 [push.md](commands/push.md)） | 与独立 Skills 分开维护，不加入 Skill 自动发现 |
+| `self-improving/` | Doraemon 跨 Agent 自我进化记忆系统公开源码与文档 | 含新机引导 `mac-environment-migration/`，修改子目录同时遵守 [子目录 AGENTS.md](self-improving/mac-environment-migration/AGENTS.md) |
+| `skill-manager/` | Skill 生命周期管理、退役清理与冻结自检脚本 | 冻结／第三方更新先读 [冻结版本维护](skill-manager/references/冻结版本维护.md) |
 
-## 公开内容边界
+## 常用命令与验证
 
-- 禁止写入真实记忆、纠错及 `.learnings/` 内容、用户名绝对路径、凭据、真实会话或 transcript；示例和测试数据使用合成值。
-- 私人记忆位置以 `~/.config/self-improving/config.json` 的 `memory_root` 为准，绝不复制进本仓库。
-- 新增或修改公开文档时，扫描本次新增内容中的本机用户路径、身份词及凭据，并应用私人记忆库 `方案/公开仓库红线词表.md` 的模式；命中即不得提交，无法读取词表须说明缺失验证。私人词表、身份词和项目代号不得写进公开规则或 CI。
+执行前必须区分只读检查命令与写入本机状态／安装 Hook 的副作用命令。
 
-## Skill 修改与验证
+| 场景 | 命令（在仓库根目录执行） | 性质 | 完成判据 |
+| --- | --- | --- | --- |
+| 运行 `self-improving` 完整单测 | `cd self-improving && PYTHONPATH=src python3 -m unittest discover -s tests` | 只读 | 全部测试通过；局部改动可按影响选跑对应测试 |
+| 校验 `source: local` Skill 结构与链接 | `python3 skill-manager/scripts/verify_frozen.py --repo .` | 只读 | `check`、`ui`、`write`、`neat-freak` 结构与相对链接校验通过 |
+| 刷新记忆知识索引／诊断 Hook 接线 | `cd self-improving/src && python3 -m self_improving sync` ／ `doctor` | 副作用（`sync` 写索引） | 仅在知识索引输入变化时跑 `sync`；只读审计不得运行 `sync` |
+| 清理已退役 Skill 残留目录 | `python3 skill-manager/scripts/cleanup_retired_skills.py`（加 `--install` 装 Git Hook） | 副作用（删退役空壳／软链） | 仅清理无跟踪文件的退役缓存目录与失效软链 |
 
-- `description` 是实际路由上下文；有 GitHub 上游的 Skill 完整同步选定通道的上游原文，不用本地摘要替换。中文说明放在 `metadata.zh_description`，仅用于本地展示；无上游的 Skill 自行维护描述。
-- 本仓库中技能名称 `lookup` 在标题、说明及中文文案里统一使用小写；代码标识符与引用原文保持原格式。
-- 独立 Skill 的 frontmatter 同时维护 `when_to_use` 与 `dispatch_intent`；上游已有字段必须完整保留原文，不翻译、删减、重排、改写或添加限定。本地触发词可在合适的条目间增补，不限于末尾；来源原文与本地增补分别核对。字段用途与验收见 skill-manager 的[路由字段](skill-manager/SKILL.md#路由字段)。
-- 修改授权、路由、执行或验收行为时，核对直接引用并做定向场景验证；Markdown 文件同样适用。
-- 更新第三方或仍保持 `update_policy: frozen` 的 Skill 时，必须按完整上游快照与本地差异合并，不得以摘录条款、升版、相同 commit 或测试通过代替完整性验收；校验规则见 [冻结版本维护](skill-manager/references/冻结版本维护.md)。已转为 `source: local` 的自管 Skill（`check`、`ui`、`write`、`neat-freak`）按仓库自检脚本 `skill-manager/scripts/verify_frozen.py` 核对结构与相对链接。
-- 普通代码改动运行相关测试；纯措辞、排版和链接修改检查受影响内容与引用。文档执行命令改变时验证对应步骤。
-- 安装、迁移或首次使用的实际执行路径改变时，除相关自动测试外，在干净 HOME／环境按文档实跑受影响流程；失败须修正代码或文档。隔离或模拟验证不替代真实客户端、新机或业务验收。
+## Skill 开发与维护规范
 
-## self-improving 开发
+- **路由字段单源与原文保真**：
+  - `description` 是实际路由上下文：有 GitHub 上游的 Skill 必须完整同步选定通道的上游原文，不得以本地摘要替换；中文展示说明放 `metadata.zh_description`；无上游 Skill 自行维护描述。
+  - 独立 Skill 的 frontmatter 同时维护 `when_to_use` 与 `dispatch_intent`；上游已有字段必须完整保留原文，不得翻译、删减、重排、改写或添加限定；本地触发词可在合适条目间增补并分别核对，字段用途与验收见 [skill-manager 路由字段](skill-manager/SKILL.md#路由字段)。
+  - 技能名称 `lookup` 在标题、说明及中文文案中统一使用小写；代码标识符与引用原文保持原格式。
+- **冻结与自管 Skill 维护**：更新第三方或 `update_policy: frozen` Skill 时，必须按完整上游快照与本地差异合并，保留许可与来源信息，不得以摘录、升版、相同 commit 或测试通过代替完整性验收（详见 [冻结版本维护](skill-manager/references/冻结版本维护.md)）。已转为 `source: local` 的自管 Skill（`check`、`ui`、`write`、`neat-freak`）按 `skill-manager/scripts/verify_frozen.py` 核对结构与相对链接。
+- **`self-improving`（Doraemon）开发与文档归属**：
+  - 对外名称统一为 **Doraemon 跨 Agent 自我进化记忆系统**，程序包名、命令与目录保持 `self-improving`。Python 源码在 `self-improving/src/self_improving/`，源码 CLI 从 `self-improving/src/` 执行。
+  - 升版本必须同步更新 `self-improving/src/self_improving/__init__.py`、`self-improving/pyproject.toml`、`self-improving/SKILL.md` frontmatter 与 `self-improving/CHANGELOG.md`（测试动态引用 `__version__`）；升版使旧版事件契约验收失效，须由真实 Claude／Codex 新会话补齐。
+  - Hook 拒绝先核对原始命令，不凭拒绝提示推断发生记忆审批；边界见 [hooks.md](self-improving/docs/hooks.md)。
+  - `self-improving/docs/` 仅放现役教程、排错、参考与架构文档（中文文件名，产品与工具约定入口保持原名，沿用平铺结构）；完成的计划与全文档案不新增到公开仓，值得公开的设计决策提炼进架构文档「设计取舍」。
+  - `self-improving` 文档同步范围：架构／Hook／安全变更核对 [architecture-zh.md](self-improving/docs/architecture-zh.md)（实质修改递增 `VX.Y.Z`）、[hooks.md](self-improving/docs/hooks.md) 与 [troubleshooting-zh.md](self-improving/docs/troubleshooting-zh.md)；安装／命令／路由变更核对 [self-improving/README.md](self-improving/README.md)、[self-improving/SKILL.md](self-improving/SKILL.md) 与 [quickstart-zh.md](self-improving/docs/quickstart-zh.md)；仓库导航变更核对根 [README.md](README.md)；新机引导变更核对 `self-improving/mac-environment-migration/`。
 
-对外名称统一为 **Doraemon 跨 Agent 自我进化记忆系统**；程序包名、命令和目录仍使用 `self-improving`。
+## 公开内容与安全红线
 
-- Python 源码：`self-improving/src/self_improving/`。源码 CLI 从 `self-improving/src/` 执行；Skill 入口、模板和示例留在 Skill 根目录。
-- 完整测试入口（从仓库根目录执行）；局部改动按影响选择相关测试：
+- **严禁私人数据入库**：不得写入真实记忆、纠错、`.learnings/` 内容、本机用户名绝对路径、凭据、真实会话或 transcript；示例与测试数据必须使用合成值。私人记忆以 `~/.config/self-improving/config.json` 的 `memory_root` 为准，绝不复制进本仓。
+- **公开提交前红线词表扫描**：新增或修改公开文档前，必须扫描本次新增内容中的本机用户路径、身份词与凭据，并核对个人隐私红线词表模式；命中即不得提交，无法读取词表时必须说明缺失验证。私人词表、身份词与项目代号不得写入公开规则或 CI。
+- **禁止 Obsidian 双链与私人路径**：本仓任何文档与规则不得出现 Obsidian 双链或指向私人记忆库的本地绝对路径。
 
-  ```bash
-  cd self-improving
-  PYTHONPATH=src python3 -m unittest discover -s tests
-  ```
+## 改动验收标准
 
-- 升版本同步 Skill 根目录下的 `src/self_improving/__init__.py`、`pyproject.toml`、`SKILL.md` frontmatter 和 `CHANGELOG.md`；测试动态引用 `__version__`。
-- 升版本会使旧版事件契约验证记录失效；由真实 Claude／Codex 新会话补齐，不用历史记录证明当前版本已验证。
-- 知识索引输入变化时运行 `python3 -m self_improving sync`；安装、配置或 Hook 接线变化时运行 `python3 -m self_improving doctor`。两者均从 `self-improving/src/` 执行；只读审计不运行 `sync`，独立子工具不自动刷新私人记忆状态。
-- Hook 拒绝先核对原始命令，不凭拒绝提示推断发生了记忆审批；只读识别范围与受保护操作见 [hooks.md](self-improving/docs/hooks.md)。
-
-### 文档同步
-
-按实际影响同步下列文档；无法判断时读取相应章节，不要求无关文档一起修改。
-
-| 变更 | 核对入口 |
-|---|---|
-| 架构、Hook、审核或安全边界 | [architecture-zh.md](self-improving/docs/architecture-zh.md)、[hooks.md](self-improving/docs/hooks.md)、受影响的 [troubleshooting-zh.md](self-improving/docs/troubleshooting-zh.md)；架构文档实质修改递增版本头 `VX.Y.Z` |
-| 安装、命令、路由或新手流程 | [README.md](self-improving/README.md)、[SKILL.md](self-improving/SKILL.md)、[quickstart-zh.md](self-improving/docs/quickstart-zh.md) |
-| 仓库导航 | 根 [README.md](README.md) |
-| 新机引导 | `self-improving/mac-environment-migration/` 内文档；记忆系统接口或上层导航受影响时才同步上层说明 |
-
-私人库不维护架构副本；本机部署方式变化时才更新私人库 `方案/本机部署与验证档案.md`。
-
-### 文档归属
-
-- `self-improving/docs/` 只放现役教程、排错、参考和架构文档。新文档使用中文文件名，产品名和工具约定入口保持原名；沿用平铺结构，确有导航需要时再调整，不按文件数量机械建目录。
-- 完成的计划、实施与验收记录不新增到公开仓库；公开历史使用 Git／PR，全文档案放私人库 `归档/`。值得公开的设计决策提炼进架构文档的「设计取舍」，不整篇复制。
-- 含真实纠错、legacy 指纹或用户绝对路径的工作单只留私人库：现役放 `方案/`，完结归档；移动或归档仍遵循用户授权边界。
+| 改动类型 | 必须执行的验收动作 |
+| --- | --- |
+| 代码、Hook 或路由／授权规则 | 运行对应自动测试；修改授权、路由、执行或验收行为（含 Markdown）时核对直接引用并执行定向场景验证 |
+| 安装、迁移或首次使用路径 | 除自动测试外，在干净 HOME／环境按文档实跑受影响流程，失败必须修正代码或文档；模拟检查不替代真实客户端或新机验收 |
+| 纯措辞、排版或文档结构 | 读回受影响文件，完成公开红线扫描，核对仓内相对链接有效、`CLAUDE.md` 与 `AGENTS.md` 逐字节一致，且无 Obsidian 双链或私人路径泄露 |
