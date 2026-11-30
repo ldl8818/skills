@@ -17,7 +17,7 @@
 | [`video-downloader`](video-downloader/) | 跟随上游 | 下载或打开视频并提取字幕、转写与视觉关键帧，生成 `multimodal_transcript.md`（来源 `kangarooking/kangarooking-skills`） |
 | [`luobo-ppt`](luobo-ppt/) | 本地定制冻结 | 生成与美化可编辑原生 PPT，支持模板、品牌规范与原生图表 |
 
-> `health`、`hunt`、`think` 与 `self-improving` 已从现役主干退役（历史标签仍保留）；`check`、`ui`、`write`、`neat-freak` 保留原 MIT 许可（`check` 另保留 Alibaba 接入材料的 Apache-2.0 许可）。冻结版上游合并规范见 [冻结版本维护](skill-manager/references/冻结版本维护.md)。
+> `health`、`hunt` 与 `think` 已从现役主干退役（历史标签仍保留）；`check`、`ui`、`write`、`neat-freak` 保留原 MIT 许可（`check` 另保留 Alibaba 接入材料的 Apache-2.0 许可）。冻结版上游合并规范见 [冻结版本维护](skill-manager/references/冻结版本维护.md)。
 
 ## 快速开始
 
@@ -48,7 +48,6 @@ python3 -B skill-manager/scripts/cleanup_retired_skills.py --install
 | lookup | [lookup-v2.4.0](https://github.com/ldl8818/skills/archive/refs/tags/lookup-v2.4.0.zip) |
 | luobo-ppt | [luobo-ppt-v1.0.1](https://github.com/ldl8818/skills/archive/refs/tags/luobo-ppt-v1.0.1.zip) |
 | neat-freak | [neat-freak-v3.1.0](https://github.com/ldl8818/skills/archive/refs/tags/neat-freak-v3.1.0.zip) |
-| self-improving（已退役） | [self-improving-v3.1.3](https://github.com/ldl8818/skills/archive/refs/tags/self-improving-v3.1.3.zip) |
 | skill-manager | [skill-manager-v2.10.0](https://github.com/ldl8818/skills/archive/refs/tags/skill-manager-v2.10.0.zip) |
 | think（已退役） | [think-waza-v3.40.0](https://github.com/ldl8818/skills/archive/refs/tags/think-waza-v3.40.0.zip) |
 | ui | [ui-v4.1.0](https://github.com/ldl8818/skills/archive/refs/tags/ui-v4.1.0.zip) |

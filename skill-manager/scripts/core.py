@@ -551,7 +551,7 @@ def is_chinese(s):
         （「杂志感长文, 含 masthead、hero、pull quote」），术语保留英文反而更好懂，
         有中文就算合格。硬按占比判会把它们全标成「待翻译」。
       · 长描述（>80 字）—— skill 作者写的原始文档，末尾常挂一串中文触发词
-        （neat-freak、self-improving 都是）。只看「含不含中文」会被触发词骗过去，
+        （neat-freak 就是）。只看「含不含中文」会被触发词骗过去，
         必须按占比判。
     """
     s = (s or "").strip()
@@ -1071,7 +1071,7 @@ def _make_direct_skill(name, skill_dir, md_path, enabled, scope, scope_label,
 
     # 指纹对账：内容变了但版本号没跟上 → dirty（版本列打 *）
     #
-    # 例外：有些 skill 设计上就会改写自己（self-improving 的 hook 每次会话都把
+    # 例外：有些 skill 设计上就会改写自己（例如 hook 每次会话都把
     # 学到的经验写回自己的 SKILL.md）。它们会永远 dirty，那颗星就成了噪声，
     # 真正该报的改动反而被淹没。声明 self_mutating: true 即豁免，只记账不报警。
     key = f"{scope}:{name}"
