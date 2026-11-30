@@ -85,7 +85,7 @@ python3 -m self_improving persistence enable
 4. 新开会话，或恢复同一个有 `session_id` 的会话；没有知识目录时，恢复时只有内容发生变化才会发送一次完整替换。撤销或归位最后一条规则后，下一次恢复会发送清空信号。无知识目录时，`resume_mode=always` 会在每次恢复重复注入；有目录时不论该设置如何，都重置知识去重并补发基础上下文。
 5. 作用范围必须覆盖当前目录；`repo` 作用域会覆盖同仓库 linked worktree，`project` 只覆盖一个目录树。
 6. v1 旧批准默认只保留审计，不注入；应把稳定内容归位正式规则，确需临时中转时重新审核为 v2。
-7. `<self-improving-receipt>` 中 `omitted` 表示总 token、数量或字符预算淘汰，`expired` 表示已失效，`due` 表示到复核期，`legacy_ignored` 表示旧版忽略，`malformed` 表示账本损坏。不要靠无限增大预算掩盖这些状态。
+7. `<self-improving-receipt>` 中 `omitted` 表示总 token、数量或字符预算淘汰，`expired` 表示已失效，`due` 表示到复核期，`legacy_ignored` 表示旧版忽略，`malformed` 表示账本损坏，`core="unreadable"`／`verified="unreadable"` 表示文件存在但无法读取（常见于 macOS 隐私权限拒绝后台进程访问「文稿」），本次跳过注入且 Hook 正常放行。不要靠无限增大预算掩盖这些状态。
 
 用 `python3 -m self_improving review lifecycle-list` 查看每条 v2 规则的状态、日期、范围和归位目标。无知识目录时，如果恢复会话没有 `session_id`，系统无法安全比较同一会话的摘要，默认保持静默；有目录时则重复提供安全输出。新开会话仍按配置注入。
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fail open when `SessionStart` cannot open core memory or the verified ledger (for example a macOS privacy denial in a background Hook process): skip that injection, report `unreadable` in the receipt, and exit 0 instead of surfacing `hook exited with code 1`.
+
 ## 3.2.0
 
 - Keep knowledge catalogs in the hidden control directory with legacy root-level compatibility and unchanged source-path resolution. Health checks also validate legacy catalogs and detect source-version drift. Generated navigation carries usage guidance.

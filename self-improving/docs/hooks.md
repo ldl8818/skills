@@ -47,7 +47,9 @@ selects only current v2 approvals by priority, lifecycle and global/repository/
 project scope. All dynamic sections share one estimated-token ceiling and
 eligible answers are emitted in `<verified-corrections>`. A compact receipt
 reports budget omissions, expired or due records, ignored v1 rows and malformed
-events. Raw candidates and errors are never read as instructions. Malformed
+events. Memory files that exist but cannot be opened (for example under a macOS
+privacy denial) are skipped and reported as `unreadable`; the Hook still exits 0.
+Raw candidates and errors are never read as instructions. Malformed
 approval data fails closed for that session and is also reported by `doctor`.
 Without a knowledge catalog, in the default `resume_mode=skip`, a hashed session receipt stores only the digest
 of context actually emitted. An unchanged resume is silent; changed context is

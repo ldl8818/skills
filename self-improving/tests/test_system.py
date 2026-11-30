@@ -836,6 +836,32 @@ class SystemTests(unittest.TestCase):
                 dispatch("codex", "SessionStart", {"hook_event_name": "SessionStart"})
         self.assertNotIn("<verified-corrections>", output.getvalue())
 
+    def test_session_start_fails_open_when_memory_files_are_unreadable(self) -> None:
+        # macOS privacy denial lets stat succeed but rejects open; the Hook must not exit 1.
+        from self_improving.storage import VERIFIED_RELATIVE
+
+        append_verified_correction(self.memory, "[fp:787878787878]", "不可读时不注入", "global")
+        (self.memory / "memory.md").write_text("# Memory · Example\n\n## Rules\n- Keep the original.\n- Verify results.\n")
+        self.config["injection"]["include_core_memory"] = True
+        if os.geteuid() == 0:
+            self.skipTest("root ignores file permission bits")
+        unreadable = (self.memory / VERIFIED_RELATIVE, self.memory / "memory.md")
+        for path in unreadable:
+            path.chmod(0)
+        try:
+            with self.env():
+                write_config(self.config)
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    result = dispatch("codex", "SessionStart", {"source": "resume", "session_id": "unreadable"})
+        finally:
+            for path in unreadable:
+                path.chmod(0o600)
+        self.assertEqual(result, 0)
+        self.assertIn('core="unreadable"', output.getvalue())
+        self.assertIn('verified="unreadable"', output.getvalue())
+        self.assertNotIn("不可读时不注入", output.getvalue())
+
     def test_doctor_warns_when_all_applicable_answers_exceed_budget(self) -> None:
         from self_improving.doctor import run_checks
 

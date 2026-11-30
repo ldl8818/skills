@@ -473,9 +473,13 @@ def dispatch(platform: str, declared_event: str, payload: dict) -> int:
         sections: list[str] = []
         receipt: dict[str, int | str] = {}
         if injection.get("include_core_memory", False):
-            memory, core_status = _valid_core_memory(
-                root / "memory.md", int(injection.get("max_core_chars", 8000))
-            )
+            try:
+                memory, core_status = _valid_core_memory(
+                    root / "memory.md", int(injection.get("max_core_chars", 8000))
+                )
+            except OSError:
+                # macOS privacy denial can reject open after stat succeeds; omit, never fail the session.
+                memory, core_status = "", "unreadable"
             if core_status != "ok":
                 receipt["core"] = core_status
             else:
@@ -486,15 +490,20 @@ def dispatch(platform: str, declared_event: str, payload: dict) -> int:
                     remaining -= cost
                 else:
                     receipt["core"] = "budget_omitted"
+        selection = None
         if injection.get("include_verified_corrections", True):
-            selection = correction_selection(
-                root,
-                int(injection.get("max_verified_corrections", 20)),
-                int(injection.get("max_verified_chars", 4000)),
-                max(0, remaining - VERIFIED_WRAPPER_TOKENS),
-                event.cwd,
-                min_version=int(injection.get("min_verified_version", 2)),
-            )
+            try:
+                selection = correction_selection(
+                    root,
+                    int(injection.get("max_verified_corrections", 20)),
+                    int(injection.get("max_verified_chars", 4000)),
+                    max(0, remaining - VERIFIED_WRAPPER_TOKENS),
+                    event.cwd,
+                    min_version=int(injection.get("min_verified_version", 2)),
+                )
+            except OSError:
+                receipt["verified"] = "unreadable"
+        if selection is not None:
             if selection.answers:
                 sections.append(render_verified_corrections(selection.answers))
             for key in ("omitted", "expired", "due", "legacy_ignored", "malformed"):
