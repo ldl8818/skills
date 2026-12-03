@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 8 项 Skills（`check` 7.0.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.0.0、`luobo-ppt` 1.1.0、`lookup` 2.7.0、`skill-manager` 2.11.1、`video-downloader`）与精简显式命令 `commands/push.md`。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3。
+现役可分发主干为 9 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.0.0、`luobo-ppt` 1.1.0、`lookup` 2.7.0、`skill-manager` 2.11.1、`video-downloader`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -22,6 +22,7 @@
 
 ## 最近完成
 
+- 2026-12-03 22:18：定版并落地跨客户端自管 `push` Skill（`push/` 1.1.0，`source: local`，67 行自包含正文 + 异常才读的 `references/异常处置.md`）：引入静态降噪、爆炸半径+语义风险三档（T0/T1/T2）、T2 语义分组自决与可选零成本本地 `ocr delegate rule`、防循环／防假绿／防混推／1.5x 熔断门禁；彻底删除 `commands/` 目录；同步升级本机 Alibaba OpenCodeReview 至 `v1.14.8` 并更新 `check` 适配器基线。
 - 2026-12-01 02:04：清除已退役 Skill 的孤儿 CI 工作流、历史版本标签、`README.md` 下载链接与 `.gitignore`／代码注释残留，不留档。
 - 2026-12-01 01:16：按新模板统一本仓 `AGENTS.md`、`README.md` 与 `ROADMAP.md`（迁为 6 节轻量快照）。
 - 2026-12-01 00:51：精简 `commands/push.md`（71 行 → 13 行），同步更新 `AGENTS.md` 与 `README.md` 清单（提交 `7693a7b`）。
@@ -37,6 +38,7 @@
 
 ## 最近验证
 
+- 2026-12-03 22:19：Mac Mini 验收定版 `push` Skill 1.1.0、`commands/` 彻底清理与本机 OpenCodeReview 升级至 `v1.14.8`（`8cabd573`，SHA-256 核验通过，`delegate preview`/`rule` 夹具验证通过）：`verify_frozen.py --repo .` 通过（5 项）、`check/tests` 20/20、`skill-manager/tests` 170/170、`chezmoi` `test_skills_restore` 5/5 + `test_setup` 26/26 + `test_setup_wizard` 17/17 全部通过；残留与公开红线扫描零命中，`git diff --check` 通过；`list_skills.py` 识别 `push 1.1.0`（本地），`doctor.py` 无断链；已同步至全部客户端与 `agy1`/`agy2`；MacBook Air 与新会话自然触发待验。
 - 2026-12-01 02:04：Mac Mini `verify_frozen.py --repo .` 通过（4 项），`git diff --check` 通过，全仓检索残留为 0；MacBook Air 未验收。
 - 2026-12-01 00:51：Mac Mini 验收主干精简与文档同步：`python3 -B skill-manager/scripts/verify_frozen.py --repo .` 通过（4 项 `source: local` Skills 结构与相对链接无误），公开红线扫描与 `git diff --check` 通过；MacBook Air 未验收。
 - 2026-11-25 00:56：`lookup` Agent Reach `8d9ecc1` 126 文件完整对账、28 项回归及干净 HOME 安装／渠道检查通过；Mac Mini 随包环境准备与新会话自然触发待验。

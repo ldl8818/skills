@@ -12,7 +12,7 @@ Local changes add explicit lightweight/deep routing, requirement-and-scenario co
 
 ## Secondary integration: Alibaba OpenCodeReview
 
-OCR is an optional review tool, not Check's routing authority. The adapter contract comes from Alibaba OpenCodeReview [v1.12.13](https://github.com/alibaba/open-code-review/releases/tag/v1.12.13), commit `fabbdb296b0d97e2140ada8d54ca7d6d6d1d7ad4`, including its [official Skill](https://github.com/alibaba/open-code-review/blob/v1.12.13/skills/open-code-review/SKILL.md) and [Delegate Skill](https://github.com/alibaba/open-code-review/blob/v1.12.13/skills/open-code-review-delegate/SKILL.md).
+OCR is an optional review tool, not Check's routing authority. The adapter contract comes from Alibaba OpenCodeReview [v1.14.8](https://github.com/alibaba/open-code-review/releases/tag/v1.14.8), commit `8cabd5732ba1090ea3aebf10251be1629333c660`, including its [official Skill](https://github.com/alibaba/open-code-review/blob/v1.14.8/skills/open-code-review/SKILL.md) and [Delegate Skill](https://github.com/alibaba/open-code-review/blob/v1.14.8/skills/open-code-review-delegate/SKILL.md).
 
 Copyright 2026 alibaba/open-code-review Contributors. Apache License 2.0 terms are retained in [LICENSE-APACHE](LICENSE-APACHE). `references/open-code-review.md` and `references/OCR完整引擎.md` are locally modified integration references. The local `references/review-scope.md`, `scripts/review_scope.py` and `tests/test_review_scope.py` adapters remain Apache-2.0; they are not unmodified upstream engine code.
 

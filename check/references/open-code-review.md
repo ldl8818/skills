@@ -3,7 +3,7 @@
 
 Load when deep review needs OCR assistance. Check determines scope, risk, findings and verification; Delegate supplies selection metadata and file-specific rules without making model calls. Review uses the current host session and its existing subscription or billing arrangement.
 
-Pinned interface: [v1.12.13](https://github.com/alibaba/open-code-review/releases/tag/v1.12.13), commit `fabbdb296b0d97e2140ada8d54ca7d6d6d1d7ad4`; [official Delegate Skill](https://github.com/alibaba/open-code-review/blob/v1.12.13/skills/open-code-review-delegate/SKILL.md). Licensing: [NOTICE.md](../NOTICE.md).
+Pinned interface: [v1.14.8](https://github.com/alibaba/open-code-review/releases/tag/v1.14.8), commit `8cabd5732ba1090ea3aebf10251be1629333c660`; [official Delegate Skill](https://github.com/alibaba/open-code-review/blob/v1.14.8/skills/open-code-review-delegate/SKILL.md). Licensing: [NOTICE.md](../NOTICE.md).
 
 ## Selection and rules
 

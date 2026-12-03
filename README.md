@@ -1,6 +1,6 @@
 # Skills
 
-可复用的个人 AI Agent Skills 与显式命令仓库，公开发布在 `github.com/ldl8818/skills`，按独立 Skill 分发，不提供整仓 plugin mirror 或 Desktop bundle。
+可复用的个人 AI Agent Skills 仓库，公开发布在 `github.com/ldl8818/skills`，按独立 Skill 分发，不提供整仓 plugin mirror 或 Desktop bundle。
 
 ## 核心功能
 
@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | [`neat-freak`](neat-freak/) | 自管（`source: local`） | 项目收尾与交接对账：同步代码、运行态、文档、规则与任务残留 |
 | [`check`](check/) | 自管（`source: local`） | 风险分级代码审查：精简本地审查清单为主干，复杂业务按需接入 Alibaba OCR（见 [深入审查](check/references/深入审查.md) 与 [接入说明](check/references/open-code-review.md)） |
+| [`push`](push/) | 自管（`source: local`） | 提交前三维风险分档代码审查、缺陷修复、定向验证、精确提交与普通 push（跨客户端 Skill） |
 | [`ui`](ui/) | 自管（`source: local`） | 产品界面创建、反 AI 审美禁令与真实渲染验收 |
 | [`write`](write/) | 自管（`source: local`） | 中英文文案起草、改写与去 AI 味，内置标点检查脚本 |
 | [`lookup`](lookup/) | 上游融合 | 融合 Agent Reach 与 OpenCLI 能力的联网检索与浏览器统一入口 |
@@ -52,13 +53,6 @@ python3 -B skill-manager/scripts/cleanup_retired_skills.py --install
 | think（已退役） | [think-waza-v3.40.0](https://github.com/ldl8818/skills/archive/refs/tags/think-waza-v3.40.0.zip) |
 | ui | [ui-v4.1.0](https://github.com/ldl8818/skills/archive/refs/tags/ui-v4.1.0.zip) |
 | write | [write-v4.2.0](https://github.com/ldl8818/skills/archive/refs/tags/write-v4.2.0.zip) |
-
-### 显式命令
-
-`commands/` 保存显式调用的普通命令文档，不注册为 Skill：
-
-- [push](commands/push.md)：由主 Agent 直接按精确范围提交并普通推送（不启子 Agent、不建 PR、不 force-push）。
-- **客户端调用入口**：Claude Code 与 WorkBuddy 输入 `/push`，Codex CLI／IDE／桌面输入「执行push」（通过单跳软链挂载至对应客户端 `commands/push.md`）。
 
 ## 相关文档
 

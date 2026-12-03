@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core
 import audit_upstream
 
-NAMES = ('check', 'ui', 'write', 'neat-freak')
+NAMES = ('check', 'ui', 'write', 'neat-freak', 'push')
 CLIENT_ROOTS = {
     'codex': None,  # Codex uses the shared ~/.agents/skills root directly.
     'claude': '.claude/skills',

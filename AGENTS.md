@@ -2,24 +2,24 @@
 
 ## 项目定位与核心功能
 
-公开发布在 `github.com/ldl8818/skills` 的可复用 AI Agent Skills 与显式命令仓库，按独立 Skill 分发，面向所有本地 AI Agent 共用（`CLAUDE.md` 单跳软链指向本文件）。
+公开发布在 `github.com/ldl8818/skills` 的可复用 AI Agent Skills 仓库，按独立 Skill 分发，面向所有本地 AI Agent 共用（`CLAUDE.md` 单跳软链指向本文件）。
 
-- 维护现役自管与融合 Skills（`check`、`ui`、`write`、`neat-freak`、`lookup`、`skill-manager`、`video-downloader`、`luobo-ppt`）。
-- 维护显式命令文档（`commands/push.md`）与冻结／退役 Skill 的结构校验、上游对账及残留清理工具。
+- 维护现役自管与融合 Skills（`check`、`push`、`ui`、`write`、`neat-freak`、`lookup`、`skill-manager`、`video-downloader`、`luobo-ppt`）。
+- 维护自管／冻结／退役 Skill 的结构校验、上游对账及残留清理工具。
 
 ## 核心目录结构
 
 ```text
 skills/
 ├── check/              # 风险分级代码审查（source: local）
+├── push/               # 提交前三维风险分档审查、修复、验证与精确推送（source: local）
 ├── ui/                 # 产品 UI 创建与截图视觉精修（source: local）
 ├── write/              # 中英文文案起草与去 AI 味（source: local）
 ├── neat-freak/         # 项目收尾与文档／运行态对账（source: local）
 ├── lookup/             # 联网检索、主流平台内容与浏览器统一入口
 ├── skill-manager/      # Skill 生命周期管理、冻结校验与退役清理脚本
 ├── video-downloader/   # 视频下载与多模态逐字稿预处理（跟随上游）
-├── luobo-ppt/          # 原生可编辑 PPT 生成与美化（本地定制冻结）
-└── commands/           # 显式调用的普通命令文档（不加入 Skill 自动发现）
+└── luobo-ppt/          # 原生可编辑 PPT 生成与美化（本地定制冻结）
 ```
 
 ## 文档入口

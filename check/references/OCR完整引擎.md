@@ -2,7 +2,7 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-Alibaba OpenCodeReview v1.12.13, commit `fabbdb296b0d97e2140ada8d54ca7d6d6d1d7ad4`. This reference is only for an explicit full-engine request or authorized setup; normal Check reviews use host review with optional Delegate assistance. Source and license details: [NOTICE.md](../NOTICE.md).
+Alibaba OpenCodeReview v1.14.8, commit `8cabd5732ba1090ea3aebf10251be1629333c660`. This reference is only for an explicit full-engine request or authorized setup; normal Check reviews use host review with optional Delegate assistance. Source and license details: [NOTICE.md](../NOTICE.md).
 
 ## Full-engine commands (explicit opt-in)
 
@@ -25,7 +25,7 @@ The engine provides native grouping/planning, contextual file/search tools, revi
 
 There is no universal scope size or token quota. Select a budget from the requested coverage, preview, model capacity, risk and available resources. Separate these controls:
 
-| Control | Actual meaning in v1.12.13 |
+| Control | Actual meaning in v1.14.8 |
 |---|---|
 | `--max-tokens` | Per-review-group or scan-file prompt ceiling; a large input can be excluded before inference |
 | `--max-tokens-budget` | Soft total input + output threshold across model phases; zero is unlimited |
@@ -75,10 +75,10 @@ For explicitly authorized setup, use `ocr config provider` with the chosen suppo
 The frozen Skill installer only links local Skill directories; it does not install OCR or configure a model. Reuse an existing native installation. When setup is authorized and no compatible binary exists, choose the official asset for the detected OS/architecture, pin the release and verify its published SHA-256 before execution. Preserve conflicting installations.
 
 Reference macOS arm64 asset:
-- [opencodereview-darwin-arm64](https://github.com/alibaba/open-code-review/releases/download/v1.12.13/opencodereview-darwin-arm64)
-- SHA-256: `d973dd5926f1ac5e22e91e56780873a86a8d79cae504ae488ee03e6f7a1e80ee`
-- [Published checksums](https://github.com/alibaba/open-code-review/releases/download/v1.12.13/sha256sum.txt)
+- [opencodereview-darwin-arm64](https://github.com/alibaba/open-code-review/releases/download/v1.14.8/opencodereview-darwin-arm64)
+- SHA-256: `efde9b9a0555b9ac3ede6a2ec478d5581cb9a0338769339275e604a097ec3ac4`
+- [Published checksums](https://github.com/alibaba/open-code-review/releases/download/v1.14.8/sha256sum.txt)
 
-Keep the binary outside the skills repository, for example under `~/.local/share/open-code-review/v1.12.13/ocr`, with a non-conflicting `~/.local/bin/ocr` link. No automatic npm wrapper, sudo, service or provider change is part of ordinary review.
+Keep the binary outside the skills repository, for example under `~/.local/share/open-code-review/v1.14.8/ocr`, with a non-conflicting `~/.local/bin/ocr` link. No automatic npm wrapper, sudo, service or provider change is part of ordinary review.
 
 Future updates are deliberate: compare upstream changes, preserve local scope/authorization/verification contracts, validate flags and output on a disposable Git fixture, and verify provider execution separately. Update the source baseline only when adopting that baseline, and keep `update_policy: frozen`.
