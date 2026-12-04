@@ -115,7 +115,7 @@ python3 scripts/entrypoints.py guard --lookup-root /absolute/lookup --quiet
 python3 scripts/entrypoints.py install-guard --lookup-root /absolute/lookup
 ```
 
-`guard` 仅迁移或去重竞争入口，绝不向第三方应用新建的客户端目录写入新的 `lookup` 软链；对同一外部不可变目标版本（且归档软链仍指向该目标）的重复软链直接去重移除，同时自动清理指向已删除旧版应用包的悬空归档软链。若已有维护进程持有锁，则静默退出不抢锁。`install-guard` 从 `CLIENTS` 自动派生 `WatchPaths` 与本机解释器路径，生成可移植的 macOS `launchd` 守卫（`com.lookup.技能入口守卫`）。
+`guard` 仅迁移或去重竞争入口，绝不向第三方应用新建的客户端目录写入新的 `lookup` 软链；对同一外部不可变目标版本（且归档软链仍指向该目标）的重复软链直接去重移除，同时自动清理指向已删除旧版应用包的悬空归档软链。若已有维护进程持有锁，则静默退出不抢锁。`install-guard` 生成可移植的 macOS `launchd` 守卫（`com.lookup.技能入口守卫`）：`WatchPaths` 只取 `CLIENTS` 中已存在的 `<客户端>/skills` 与 Ego 目录，不监听客户端根目录（如 `~/.gemini/antigravity` 等应用状态目录会持续写入，曾导致守卫每十几秒空跑一次并带动系统后台项登记）；之后新建的 `skills` 目录由每小时一次的 `StartInterval` 兜底扫描覆盖，新增客户端目录后重跑 `install-guard` 即可纳入实时监听。解释器固定用 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不存在时退回当前解释器），避免 `brew upgrade` 后版本化 Cellar 路径失效。
 
 apply 只处理已有客户端目录中的已识别竞争入口，保留其原始来源与恢复记录到 `~/.local/share/lookup/execution-skills/`，并给这些客户端建立直达同一 lookup 源码的单跳链接。首次安装尚无客户端目录时只创建共享入口。同名 lookup 真目录与选定源码不同、链接指向其他源码或保留目标冲突时保持原状，不覆盖；选定目录本身作为唯一源码时可直接使用。它不安装尚不存在的客户端，不修改应用自带 Skill 或插件缓存。
 

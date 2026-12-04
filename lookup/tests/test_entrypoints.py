@@ -291,20 +291,60 @@ print(json.dumps(entries.migrate(*map(Path, sys.argv[2:]))), flush=True)
         receipt = json.loads((self.storage / 'entries.json').read_text())
         self.assertEqual(len(receipt['entries']), 1)
 
-    def test_install_guard_generates_portable_script_and_watch_paths_from_clients(self):
-        (self.home / '.gemini/config/skills').mkdir(parents=True)
-        (self.home / '.gemini/antigravity-cli').mkdir(parents=True)
+    def _install_guard(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = entries.main(['install-guard', '--home', str(self.home), '--lookup-root', str(self.lookup), '--no-load'])
         self.assertEqual(code, 0)
-        payload = json.loads(out.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_install_guard_generates_portable_script_and_watch_paths_from_clients(self):
+        (self.home / '.gemini/config/skills').mkdir(parents=True)
+        (self.home / '.gemini/antigravity-cli/skills').mkdir(parents=True)
+        payload = self._install_guard()
         self.assertTrue(payload['ok'])
         self.assertTrue(Path(payload['script']).is_file())
         self.assertTrue(Path(payload['plist']).is_file())
         self.assertIn(str(self.home / '.agents/skills'), payload['watch_paths'])
         self.assertIn(str(self.home / '.gemini/config/skills'), payload['watch_paths'])
-        self.assertIn(str(self.home / '.gemini/antigravity-cli'), payload['watch_paths'])
+        self.assertIn(str(self.home / '.gemini/antigravity-cli/skills'), payload['watch_paths'])
         self.assertIn(str(self.home / '.local/share/ego'), payload['watch_paths'])
+
+    def test_install_guard_never_watches_client_state_roots(self):
+        # Client roots without skills/ hold busy app state (Antigravity SQLite WAL);
+        # watching them relaunched the guard every few seconds.
+        for client in ('.gemini', '.grok', '.gemini/antigravity', '.gemini/antigravity-cli'):
+            (self.home / client).mkdir(parents=True, exist_ok=True)
+        payload = self._install_guard()
+        self.assertEqual(payload['watch_paths'], [str(self.home / '.agents/skills'), str(self.home / '.local/share/ego')])
+        for client in ('.gemini', '.grok', '.gemini/antigravity', '.gemini/antigravity-cli'):
+            self.assertNotIn(str(self.home / client), payload['watch_paths'])
+
+    def test_install_guard_sweeps_hourly_to_cover_skills_dirs_created_later(self):
+        import plistlib
+        payload = self._install_guard()
+        plist = plistlib.loads(Path(payload['plist']).read_bytes())
+        self.assertEqual(plist['StartInterval'], 3600)
+        self.assertTrue(plist['RunAtLoad'])
+
+    def test_install_guard_uses_stable_homebrew_python_not_versioned_cellar_path(self):
+        stable = self.home / 'homebrew/bin/python3'
+        stable.parent.mkdir(parents=True)
+        stable.symlink_to(sys.executable)
+        original = entries.GUARD_PYTHON
+        entries.GUARD_PYTHON = stable
+        self.addCleanup(setattr, entries, 'GUARD_PYTHON', original)
+        payload = self._install_guard()
+        self.assertEqual(payload['python'], str(stable))
+        script = Path(payload['script']).read_text()
+        self.assertIn(json.dumps(str(stable)), script)
+        self.assertNotIn('Cellar', script)
+
+    def test_install_guard_falls_back_to_current_interpreter_without_homebrew(self):
+        original = entries.GUARD_PYTHON
+        entries.GUARD_PYTHON = self.home / 'missing/python3'
+        self.addCleanup(setattr, entries, 'GUARD_PYTHON', original)
+        payload = self._install_guard()
+        self.assertEqual(payload['python'], sys.executable)
 
 
 if __name__ == '__main__':

@@ -17,6 +17,11 @@ INTERNAL = ('agent-reach', 'opencli', 'opencli-browser', 'opencli-usage',
             'opencli-adapter-author', 'opencli-autofix', 'smart-search', 'ego-browser', 'web-access')
 
 
+# Stable Homebrew link: a resolved Cellar path breaks after `brew upgrade`.
+GUARD_PYTHON = Path('/opt/homebrew/bin/python3')
+GUARD_SWEEP_SECONDS = 3600
+
+
 class EntryError(RuntimeError):
     pass
 
@@ -254,15 +259,15 @@ def is_clean(rows):
 
 
 def watch_paths_for(home):
+    # Competing entries only land in <client>/skills. Watching a client root
+    # instead fires on every state write (e.g. Antigravity's SQLite WAL churn);
+    # skills directories created later are covered by GUARD_SWEEP_SECONDS.
     home = home.resolve()
     paths = []
     for client in CLIENTS:
         skills_dir = home / client / 'skills'
-        client_dir = home / client
         if skills_dir.is_dir():
             paths.append(str(skills_dir))
-        elif client_dir.is_dir():
-            paths.append(str(client_dir))
     ego_dir = home / '.local/share/ego'
     if ego_dir.exists() or (home / '.local/share').is_dir():
         paths.append(str(ego_dir))
@@ -284,7 +289,7 @@ def install_guard(home, lookup, *, load=True):
     plist_src = guard_dir / f'{label}.plist'
     log_path = state_dir / 'entry-guard.log'
     err_path = state_dir / 'entry-guard.err.log'
-    python_bin = Path(sys.executable).resolve()
+    python_bin = GUARD_PYTHON if GUARD_PYTHON.exists() else Path(sys.executable)
     script_body = (
         '#!/bin/zsh\n'
         'set -euo pipefail\n'
@@ -307,6 +312,7 @@ def install_guard(home, lookup, *, load=True):
         'Label': label,
         'ProgramArguments': [str(script_path)],
         'RunAtLoad': True,
+        'StartInterval': GUARD_SWEEP_SECONDS,
         'ThrottleInterval': 5,
         'WatchPaths': watch,
         'StandardErrorPath': str(err_path),
@@ -331,7 +337,7 @@ def install_guard(home, lookup, *, load=True):
             loaded = True
     return {'ok': True, 'label': label, 'script': str(script_path),
             'plist': str(plist_src), 'launch_agent': str(launch_link),
-            'watch_paths': watch, 'loaded': loaded}
+            'watch_paths': watch, 'python': str(python_bin), 'loaded': loaded}
 
 
 def main(argv=None):
