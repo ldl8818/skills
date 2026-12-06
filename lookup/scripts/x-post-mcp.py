@@ -89,12 +89,12 @@ def read_x_post(url: str) -> dict[str, Any]:
     node = shutil.which("node", path=env["PATH"])
     if not node:
         return failure("NODE_UNAVAILABLE", target)
-    env["LOOKUP_OPENCLI_TIMEOUT_MS"] = "45000"
+    env["LOOKUP_OPENCLI_TIMEOUT_MS"] = "40000"
     try:
         result = subprocess.run(
             [node, str(Path(__file__).resolve().with_name("opencli-run.mjs")),
              "twitter", "thread", target, "--limit", "1", "--window", "background", "-f", "json"],
-            env=env, capture_output=True, timeout=60, check=False,
+            env=env, capture_output=True, timeout=50, check=False,
         )
     except subprocess.TimeoutExpired:
         return failure("OUTCOME_UNKNOWN", target)

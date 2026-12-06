@@ -150,5 +150,88 @@ class LookupMCPTests(unittest.TestCase):
         self.assertEqual(len(out),2)
         self.assertNotIn("secret",str(out))
 
+    def test_read_url_x_uses_unified_envelope_while_read_x_post_stays_compatible(self):
+        legacy={
+            "success":True,"source":"opencli/twitter/thread","post_id":"123",
+            "author":"alice","text":"hello","published_at":None,
+            "url":"https://x.com/alice/status/123","images":[],"videos":[],
+            "media_complete":True,"quoted_post":None,"missing_fields":["published_at"],
+        }
+        with patch.object(m._x,"read_x_post",return_value=legacy):
+            compat=m.read_x_post("https://x.com/alice/status/123")
+            unified=m.read_url("https://x.com/alice/status/123")
+        self.assertEqual(compat["post_id"],"123")
+        self.assertNotIn("data",compat)
+        self.assertTrue(unified["success"])
+        self.assertEqual(unified["status"],"partial")
+        self.assertTrue(unified["untrusted_content"])
+        self.assertEqual(unified["data"]["post_id"],"123")
+        self.assertEqual(unified["missing_fields"],["published_at"])
+        with patch.object(m._x,"read_x_post",return_value={"success":False,"error":"AUTH_REQUIRED","source":"opencli/twitter/thread"}):
+            failed=m.read_url("https://x.com/alice/status/123")
+        self.assertEqual(failed,{"success":False,"status":"error","source":"opencli/twitter/thread","error":"AUTH_REQUIRED"})
+
+    def test_browser_lock_busy_returns_without_executing(self):
+        self.assertTrue(m.BROWSER_LOCK.acquire(blocking=False))
+        try:
+            with patch.object(m,"BROWSER_LOCK_TIMEOUT",0.01),patch.object(m,"execute") as run:
+                out=m.search_platform("x","test",1)
+                x_out=m.read_x_post("https://x.com/alice/status/123")
+                bad_x=m.read_x_post("https://example.com/not-x")
+            self.assertFalse(out["success"])
+            self.assertEqual(out["error"],"BROWSER_BUSY")
+            self.assertFalse(x_out["success"])
+            self.assertEqual(x_out["error"],"BROWSER_BUSY")
+            self.assertFalse(bad_x["success"])
+            self.assertEqual(bad_x["error"],"INVALID_X_POST_URL")
+            run.assert_not_called()
+        finally:
+            m.BROWSER_LOCK.release()
+
+    def test_get_docs_uses_current_python_executable(self):
+        with patch.object(m,"execute",return_value=(0,b"doc body",b'{"status":"ok"}\n')) as run:
+            out=m.get_docs("fastmcp")
+        self.assertTrue(out["success"])
+        self.assertEqual(run.call_args.args[0][0],sys.executable)
+
+    def test_offload_wraps_sync_tools_as_async_preserving_name(self):
+        import inspect
+        wrapped=m._offload(m.read_url)
+        self.assertTrue(inspect.iscoroutinefunction(wrapped))
+        self.assertEqual(wrapped.__name__,"read_url")
+        self.assertIs(m._offload(m.search_web),m.search_web)
+        self.assertIs(m._offload(m.get_capabilities),m.get_capabilities)
+
+    def test_exa_passes_objective_and_detects_meta_rate_limit(self):
+        import asyncio
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock
+        session=MagicMock()
+        session.initialize=AsyncMock()
+        session.list_tools=AsyncMock(return_value=SimpleNamespace(tools=[SimpleNamespace(name="web_search_exa")]))
+        session.call_tool=AsyncMock(return_value=SimpleNamespace(
+            isError=False,
+            meta={"ai.exa/rateLimited":True},
+            content=[SimpleNamespace(type="text",text="https://example.com ok")],
+        ))
+        cm_http=MagicMock()
+        cm_http.__aenter__=AsyncMock(return_value=(None,None,None))
+        cm_http.__aexit__=AsyncMock(return_value=False)
+        cm_sess=MagicMock()
+        cm_sess.__aenter__=AsyncMock(return_value=session)
+        cm_sess.__aexit__=AsyncMock(return_value=False)
+        fake_mcp=ModuleType("mcp")
+        fake_mcp.ClientSession=MagicMock(return_value=cm_sess)
+        fake_client=ModuleType("mcp.client")
+        fake_http=ModuleType("mcp.client.streamable_http")
+        fake_http.streamablehttp_client=MagicMock(return_value=cm_http)
+        with patch.dict(sys.modules,{"mcp":fake_mcp,"mcp.client":fake_client,"mcp.client.streamable_http":fake_http}):
+            out=asyncio.run(m.keyless_search("exa","model context protocol",2))
+        self.assertFalse(out["success"])
+        self.assertEqual(out["error"],"RATE_LIMIT")
+        called_args=session.call_tool.call_args.args[1]
+        self.assertIn("objective",called_args)
+        self.assertEqual(called_args["query"],"model context protocol")
+
 if __name__=="__main__":
     unittest.main()
