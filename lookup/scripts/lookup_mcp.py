@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Read-only MCP adapter for existing lookup routes. No generic execution tool."""
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from html.parser import HTMLParser
+import http.client
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+import time
+from typing import Any, Literal
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+
+import fetch_local
+
+ROOT = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("lookup_x_post", ROOT / "x-post-mcp.py")
+if _spec is None or _spec.loader is None:
+    raise ImportError("Unable to load x-post-mcp.py")
+_x = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_x)
+read_x_post = _x.read_x_post
+
+Platform = Literal["x", "xiaohongshu", "weixin", "youtube", "bilibili", "douyin", "reddit"]
+SEARCH = {"x": "twitter", "xiaohongshu": "xiaohongshu", "weixin": "weixin",
+          "youtube": "youtube", "bilibili": "bilibili", "douyin": "douyin", "reddit": "reddit"}
+ACTIONS = {(site, "search") for site in SEARCH.values()} | {
+    ("xiaohongshu", "note"), ("xiaohongshu", "comments"), ("twitter", "tweets"),
+    ("twitter", "article"), ("youtube", "transcript"), ("bilibili", "subtitle"),
+    ("douyin", "detail"), ("douyin", "user-videos")}
+BLOCKS = ("AUTH_REQUIRED", "SECURITY_BLOCK", "BROWSER_CONNECT", "OUTCOME_UNKNOWN",
+          "RATE_LIMIT", "RATE_LIMITED")
+FIELDS = frozenset("""id rank index title author username channel channel_id text content desc
+description summary published_at created_at publish_time published created created_utc pubdate_ts
+likes collects comments shares views plays retweets replies quotes bookmarks score
+url access_url note_id video_id aweme_id bvid duration duration_s duration_sec
+language track_type from to subreddit field value images image_urls media_urls
+media_posters cover preview_image_url gallery_urls has_media is_reply reply_to
+selftext status time digg collect share top_comments share_url comment""".split())
+URL_FIELDS = frozenset("url access_url image_urls media_urls media_posters cover preview_image_url gallery_urls images share_url".split())
+XHS_FIELDS = frozenset("""title author content text desc description nickname noteid note_id
+images image_urls url access_url likes collects comments shares published_at publish_time
+发布时间 作者 标题 正文 内容 点赞 收藏 评论 分享 图片 笔记id 笔记链接""".split())
+SENSITIVE = re.compile(r"(?:^|[_-])(?:token|key|secret|password|cookie|session|signature|auth|credential)(?:$|[_-])", re.I)
+WEIXIN_SIGNED_PARAMS = frozenset({"signature", "poc_token", "exportkey", "pass_ticket"})
+FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+XHS_ID = re.compile(r"/(?:explore|discovery/item)/([a-fA-F0-9]{24})/?")
+XHS_CACHE: OrderedDict[str, tuple[float, str]] = OrderedDict()
+DOH_CACHE: OrderedDict[str, tuple[float, list[str]]] = OrderedDict()
+DOH_TTL_SECS = 60.0
+LOCK = threading.RLock()
+MAX_OUTPUT = 1_000_000
+MAX_TEXT = 30_000
+KEYLESS_PROVIDERS: dict[str, tuple[str, dict[str, str], str]] = {
+    "exa": ("https://mcp.exa.ai/mcp", {}, "web_search_exa"),
+    "tavily": ("https://mcp.tavily.com/mcp/", {"X-Tavily-Access-Mode": "keyless"}, "tavily_search"),
+}
+
+def fail(source: str, code: str) -> dict[str, Any]:
+    return {"success": False, "status": "error", "source": source, "error": code}
+
+def result(source: str, data: Any, *, status: str = "partial", **extra: Any) -> dict[str, Any]:
+    return {"success": True, "status": status, "source": source, "data": data,
+            "untrusted_content": True, **extra}
+
+def query_ok(q: str, size: int = 500) -> bool:
+    return isinstance(q, str) and 0 < len(q.strip()) <= size and len(q) <= size and not q.lstrip().startswith("-") and not any(ord(c) < 32 or ord(c) == 127 for c in q)
+
+def limit_ok(n: int) -> bool:
+    return type(n) is int and 1 <= n <= 10
+
+def parse_url(u: str):
+    if not isinstance(u, str) or len(u) > 2048 or any(ord(c) <= 32 or ord(c) == 127 for c in u) or "\\" in u:
+        raise ValueError("INVALID_URL")
+    p = urlsplit(u)
+    if p.scheme != "https" or not p.hostname or p.username is not None or p.password is not None or p.port not in (None, 443):
+        raise ValueError("INVALID_URL")
+    host = p.hostname.lower().rstrip(".")
+    if host != p.hostname or not re.fullmatch(r"[a-z0-9.-]+", host) or "." not in host or host.endswith((".local", ".internal", ".localhost", ".home", ".lan", ".test", ".invalid")):
+        raise ValueError("INVALID_URL")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return p
+    raise ValueError("INVALID_URL")
+
+def normalize_weixin_url(u: str) -> str:
+    if isinstance(u, str) and u.startswith("http://mp.weixin.qq.com/"):
+        return "https://" + u[len("http://"):]
+    return u
+
+def safe_url(u: Any) -> str | None:
+    if not isinstance(u, str):
+        return None
+    try:
+        p = parse_url(normalize_weixin_url(u))
+        items = parse_qsl(p.query, keep_blank_values=True, max_num_fields=50)
+        # Signed access URLs remain local. Never return credentials or signing parameters.
+        kept = [(k,v) for k,v in items if not SENSITIVE.search(k) and k.lower() not in {"xsec_token","xsec_source","sign","sig","wssecret","wstime","expires","policy","authorization","access_token","url","redirect","redirect_uri"} and not k.lower().startswith(("x-amz-","x-oss-","x-cos-","x-sign","x-expires"))]
+        if (p.hostname or "").endswith((".douyinpic.com",".douyinvod.com",".byteimg.com",".xhscdn.com")):
+            # Media CDN signing formats vary; only expose unsigned location hints.
+            kept = []
+        return urlunsplit((p.scheme, p.netloc, p.path, urlencode(kept), ""))
+    except (ValueError, TypeError):
+        return None
+
+def remember_xhs(u: Any) -> None:
+    if not isinstance(u, str):
+        return
+    try:
+        p = parse_url(u)
+        m = XHS_ID.fullmatch(p.path)
+        if p.hostname not in {"www.xiaohongshu.com","xiaohongshu.com"} or not m:
+            return
+        pairs = parse_qsl(p.query, max_num_fields=15)
+        if not any(k == "xsec_token" and re.fullmatch(r"[A-Za-z0-9_+=/-]{1,512}", v) for k,v in pairs):
+            return
+        kept = [(k,v) for k,v in pairs if k in {"xsec_token","xsec_source"}]
+        target = urlunsplit(("https","www.xiaohongshu.com",p.path,urlencode(kept),""))
+        with LOCK:
+            XHS_CACHE[m.group(1).lower()] = (time.monotonic(),target)
+            XHS_CACHE.move_to_end(m.group(1).lower())
+            while len(XHS_CACHE) > 100:
+                XHS_CACHE.popitem(last=False)
+    except ValueError:
+        return
+
+def xhs_target(url: str) -> str:
+    p = parse_url(url)
+    m = XHS_ID.fullmatch(p.path)
+    if p.hostname not in {"www.xiaohongshu.com","xiaohongshu.com"} or not m:
+        raise ValueError("INVALID_XIAOHONGSHU_URL")
+    remember_xhs(url)
+    with LOCK:
+        entry = XHS_CACHE.get(m.group(1).lower())
+        if entry and time.monotonic() - entry[0] < 1800:
+            return entry[1]
+    raise ValueError("XIAOHONGSHU_ACCESS_URL_REQUIRED")
+
+def sanitize(v: Any, key: str = "", depth: int = 0) -> Any:
+    if depth > 5:
+        return None
+    if isinstance(v, dict):
+        if "field" in v and "value" in v:
+            field = str(v["field"])
+            if field.lower() not in XHS_FIELDS:
+                return None
+            return {"field": field, "value": sanitize(v["value"], "images" if field.lower() in {"images","image_urls","图片"} else "url" if field.lower() in {"url","access_url","笔记链接"} else "", depth+1)}
+        return {k: sanitize(x,k,depth+1) for k,x in v.items() if k in FIELDS and k != "access_url"}
+    if isinstance(v, list):
+        return [x for a in v[:100] if (x := sanitize(a,key,depth+1)) is not None]
+    if isinstance(v, str):
+        if key in URL_FIELDS:
+            return safe_url(v)
+        return v[:MAX_TEXT]
+    if isinstance(v, (bool, int, float)) or v is None:
+        return v
+    return None
+
+def bounded(out: dict[str, Any]) -> dict[str, Any]:
+    if len(json.dumps(out, ensure_ascii=False).encode()) > MAX_OUTPUT:
+        return fail(out.get("source","lookup"),"OUTPUT_TOO_LARGE")
+    return out
+
+def classify(p: Any, stderr: bytes = b"") -> str:
+    # Error messages are inspected locally, never returned verbatim.
+    raw = json.dumps(p,ensure_ascii=False)[:5000] + stderr[:5000].decode(errors="replace")
+    return next((code for code in BLOCKS if code in raw), "UPSTREAM_ERROR")
+
+def execute(argv: list[str], timeout: int = 45) -> tuple[int,bytes,bytes]:
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([env.get("PATH",os.defpath),str(Path.home()/".local/bin"),"/opt/homebrew/bin","/usr/local/bin"])
+    env["LOOKUP_OPENCLI_TIMEOUT_MS"] = "35000"
+    exe = shutil.which(argv[0],path=env["PATH"])
+    if not exe:
+        raise ValueError("DEPENDENCY_UNAVAILABLE")
+    p = subprocess.run([exe,*argv[1:]],env=env,capture_output=True,timeout=timeout,check=False)
+    if len(p.stdout)>2_000_000:
+        raise ValueError("OUTPUT_TOO_LARGE")
+    return p.returncode,p.stdout,p.stderr
+
+def opencli(site: str, action: str, args: list[str], *, limit: int | None = None) -> dict[str,Any]:
+    source = "opencli/"+site+"/"+action
+    if (site,action) not in ACTIONS:
+        return fail(source,"ACTION_NOT_ALLOWED")
+    try:
+        rc,out,err = execute(["node",str(ROOT/"opencli-run.mjs"),site,action,*args,"--window","background","-f","json"])
+        try:
+            p = json.loads(out)
+        except (ValueError,UnicodeError):
+            return fail(source,classify({},err) if rc else "INVALID_RESPONSE")
+        if rc or not isinstance(p,dict) or p.get("ok") is not True:
+            return fail(source,classify(p,err))
+        data = p.get("data")
+        if not isinstance(data,(list,dict)):
+            return fail(source,"INVALID_RESPONSE")
+        if isinstance(data,list) and not data:
+            return result(source,[],status="partial",missing_fields=["unverified_empty"])
+        if site=="xiaohongshu" and action=="search":
+            for row in data if isinstance(data,list) else [data]:
+                if isinstance(row,dict):
+                    for k in ("access_url","url"):
+                        remember_xhs(row.get(k))
+                    if not row.get("url") and row.get("access_url"):
+                        row["url"] = safe_url(row["access_url"])
+        extra={}
+        missing=["completeness_not_verified"]
+        if isinstance(data,list):
+            extra["source_rows"]=len(data)
+            data=data[:limit] if limit is not None else data[:100]
+            if len(data)<extra["source_rows"]:
+                missing.append("truncated_rows")
+        if site=="douyin":
+            # The adapter may emit zero placeholders for unavailable counters.
+            for row in data if isinstance(data,list) else [data]:
+                if isinstance(row,dict):
+                    for k in ("plays","likes","comments","shares","digg","comment","collect","share"):
+                        if type(row.get(k)) is int and row[k]==0:
+                            row[k]=None
+        clean=sanitize(data)
+        if not clean or (isinstance(clean,list) and not any(clean)):
+            return fail(source,"NO_VERIFIABLE_CONTENT")
+        if isinstance(clean,list): extra["returned_rows"]=len(clean)
+        return bounded(result(source,clean,missing_fields=missing,**extra))
+    except subprocess.TimeoutExpired:
+        return fail(source,"OUTCOME_UNKNOWN")
+    except (ValueError,OSError) as e:
+        return fail(source,str(e) if isinstance(e,ValueError) and str(e) in {"DEPENDENCY_UNAVAILABLE","OUTPUT_TOO_LARGE"} else "EXECUTION_FAILED")
+
+def search_platform(platform: Platform, query: str, limit: int = 5) -> dict[str, Any]:
+    """Search public content on a supported platform. Results are discovery evidence, not full articles."""
+    if platform not in SEARCH or not query_ok(query) or not limit_ok(limit):
+        return fail("lookup","INVALID_ARGUMENTS")
+    return opencli(SEARCH[platform],"search",[query,"--limit",str(limit)],limit=limit)
+
+def public_addresses(host: str) -> list[str]:
+    addresses=list(dict.fromkeys(x[4][0] for x in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)))
+    # Only the proxy's reserved Fake-IP benchmark range gets an independent
+    # public DNS lookup. Ordinary private/loopback/mixed answers fail closed.
+    if addresses and all(ipaddress.ip_address(a) in FAKE_IP_NET for a in addresses):
+        addresses=public_doh(host)
+    if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast for a in addresses):
+        raise ValueError("NON_PUBLIC_DESTINATION")
+    return addresses
+
+def public_doh(host: str) -> list[str]:
+    now = time.monotonic()
+    with LOCK:
+        cached = DOH_CACHE.get(host)
+        if cached and now - cached[0] < DOH_TTL_SECS:
+            DOH_CACHE.move_to_end(host)
+            return list(cached[1])
+    # Fixed DNS resolver, public address pinned and TLS hostname verified;
+    # no system resolver recursion, HTTP redirect, or proxy-provided Fake-IP.
+    conn=PinnedHTTPS("cloudflare-dns.com","1.1.1.1",6)
+    try:
+        conn.request("GET","/dns-query?"+urlencode({"name":host,"type":"A"}),headers={"Accept":"application/dns-json","Accept-Encoding":"identity"})
+        r=conn.getresponse()
+        if r.status!=200: raise ValueError("PUBLIC_DNS_UNAVAILABLE")
+        data=json.loads(r.read(32769))
+        if data.get("Status")!=0: raise ValueError("PUBLIC_DNS_UNAVAILABLE")
+        ips = list(dict.fromkeys(a["data"] for a in data.get("Answer",[]) if a.get("type")==1))
+        if ips:
+            with LOCK:
+                DOH_CACHE[host] = (time.monotonic(), ips)
+                DOH_CACHE.move_to_end(host)
+                while len(DOH_CACHE) > 64:
+                    DOH_CACHE.popitem(last=False)
+        return ips
+    except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError):
+        raise ValueError("PUBLIC_DNS_UNAVAILABLE") from None
+    finally:
+        conn.close()
+
+@lru_cache(maxsize=1)
+def _ssl_context() -> ssl.SSLContext:
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    """Bind the actual TCP connection to the DNS-validated public address; preserve TLS hostname verification."""
+    def __init__(self, host: str, ip: str, timeout: float):
+        super().__init__(host,443,timeout=timeout,context=_ssl_context())
+        self.ip=ip
+    def connect(self):
+        sock=socket.create_connection((self.ip,443),self.timeout)
+        try:
+            self.sock=self._context.wrap_socket(sock,server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+def _is_weixin_article_url(p) -> bool:
+    return p.hostname == "mp.weixin.qq.com" and (p.path == "/s" or bool(re.fullmatch(r"/s/[A-Za-z0-9_-]+", p.path)))
+
+def fetch_public(url: str, *, allow_signed_hosts: frozenset[str] = frozenset()) -> tuple[fetch_local.FetchedPage,str]:
+    deadline=time.monotonic()+25
+    for _ in range(5):
+        p=parse_url(url)
+        allow_wx_params = "mp.weixin.qq.com" in allow_signed_hosts and _is_weixin_article_url(p)
+        for k, _ in parse_qsl(p.query, max_num_fields=50):
+            kl = k.lower()
+            if allow_wx_params and kl in WEIXIN_SIGNED_PARAMS:
+                continue
+            if SENSITIVE.search(k) or kl in {"sign","sig","xsec_token","authorization"}:
+                raise ValueError("SIGNED_URL_NOT_ALLOWED")
+        ips=public_addresses(p.hostname)
+        left=deadline-time.monotonic()
+        if left<=0:
+            raise TimeoutError
+        conn=PinnedHTTPS(p.hostname,ips[0],min(8,left))
+        try:
+            conn.request("GET",urlunsplit(("","",p.path or "/",p.query,"")),headers={"User-Agent":fetch_local.USER_AGENT,"Accept":"text/html,text/plain,text/markdown,application/xhtml+xml","Accept-Encoding":"identity"})
+            res=conn.getresponse()
+            if res.status in (301,302,303,307,308):
+                location=res.getheader("Location")
+                if not location:
+                    raise ValueError("INVALID_REDIRECT")
+                url=urljoin(url,location)
+                if "mp.weixin.qq.com" in allow_signed_hosts:
+                    url=normalize_weixin_url(url)
+                continue
+            if res.status in (401,403,429):
+                raise ValueError("AUTH_REQUIRED" if res.status==401 else "SECURITY_BLOCK" if res.status==403 else "RATE_LIMIT")
+            if res.status!=200:
+                raise ValueError("HTTP_ERROR")
+            media=res.headers.get_content_type()
+            if media not in fetch_local.HTML_TYPES | fetch_local.TEXT_TYPES:
+                raise ValueError("UNSUPPORTED_CONTENT_TYPE")
+            chunks=[]; total=0
+            while True:
+                if time.monotonic()>deadline:
+                    raise TimeoutError
+                chunk=res.read1(65536)
+                if not chunk:
+                    break
+                total+=len(chunk)
+                if total>fetch_local.MAX_RESPONSE_BYTES:
+                    raise ValueError("OUTPUT_TOO_LARGE")
+                chunks.append(chunk)
+            raw=b"".join(chunks)
+            charset=res.headers.get_content_charset() or "utf-8"
+            return fetch_local.FetchedPage(raw.decode(charset,errors="replace"),media,url),url
+        finally:
+            conn.close()
+    raise ValueError("REDIRECT_LIMIT")
+
+class WeixinArticle(HTMLParser):
+    VOID={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+    def __init__(self):
+        super().__init__(); self.stack=[]; self.blocks={}; self.media=[]; self.meta={}
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs); parent=self.stack[-1][1] if self.stack else None
+        key=a.get("id")
+        active=key if key in {"js_content","activity-name","js_name","publish_time"} else parent
+        if tag=="meta" and a.get("property") in {"og:title","og:image","og:description"}:
+            self.meta[a["property"]]=a.get("content","")
+        if active=="js_content" and tag=="img":
+            u=safe_url(a.get("data-src") or a.get("src"))
+            if u and urlsplit(u).hostname in {"mmbiz.qpic.cn","mmbiz.qlogo.cn"}:
+                self.media.append(u)
+        if active and tag in fetch_local._StdlibStripper.BLOCK_TAGS:
+            self.blocks.setdefault(active,[]).append("\n")
+        if tag not in self.VOID:
+            self.stack.append((tag,active))
+    def handle_endtag(self,tag):
+        for i in range(len(self.stack)-1,-1,-1):
+            if self.stack[i][0]==tag:
+                del self.stack[i:]; break
+    def handle_data(self,data):
+        if self.stack and self.stack[-1][1] and not any(t in {"script","style"} for t,k in self.stack):
+            self.blocks.setdefault(self.stack[-1][1],[]).append(data)
+    def text(self,key):
+        return "\n".join(x.strip() for x in "".join(self.blocks.get(key,[])).splitlines() if x.strip())
+
+def weixin_published_at(html: str, parsed: str) -> str:
+    if parsed:
+        return parsed
+    m = re.search(r"create_time\s*:\s*['\"](\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)['\"]", html)
+    if m:
+        return m.group(1)
+    m = re.search(r"\b(?:var\s+ct|create_timestamp|ori_create_time)\s*[:=]\s*['\"]?(\d{10})['\"]?", html)
+    if m:
+        return datetime.fromtimestamp(int(m.group(1)), tz=timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+    return ""
+
+def read_public(url: str, weixin: bool = False) -> dict[str,Any]:
+    source="lookup/fetch_local"
+    try:
+        page,final=fetch_public(url,allow_signed_hosts=frozenset({"mp.weixin.qq.com"}) if weixin else frozenset())
+        if weixin:
+            if urlsplit(final).hostname!="mp.weixin.qq.com":
+                return fail(source,"TARGET_NOT_VERIFIED")
+            parser=WeixinArticle(); parser.feed(page.text); parser.close()
+            body=parser.text("js_content")
+            if not body:
+                if any(w in page.text for w in ("环境异常", "secitptpage", "wappoc_appmsgcaptcha", "完成验证后即可继续访问")):
+                    return fail(source,"SECURITY_BLOCK")
+                if "链接已过期" in page.text or "Link expired" in page.text:
+                    return fail(source,"LINK_EXPIRED")
+                return fail(source,"ARTICLE_BODY_UNAVAILABLE")
+            title=parser.text("activity-name") or parser.meta.get("og:title","")
+            published_at=weixin_published_at(page.text, parser.text("publish_time"))
+            data={"url":safe_url(final),"title":title,"author":parser.text("js_name"),
+                  "published_at":published_at,"text":body[:MAX_TEXT],"images":list(dict.fromkeys(parser.media))[:50]}
+            missing=[k for k in ("title","author","published_at") if not data[k]]
+            if len(body)>MAX_TEXT: missing.append("truncated_text")
+            return bounded(result("lookup/weixin_article",data,missing_fields=missing or ["completeness_not_verified"]))
+        extract,method=fetch_local.extract_page(page,"auto")
+        if not extract.text.strip():
+            return fail(source,"NO_VERIFIABLE_CONTENT")
+        return bounded(result(source,{"url":safe_url(final),"title":extract.title,"text":extract.text[:MAX_TEXT]},extraction=method,missing_fields=["completeness_not_verified"]+(["truncated_text"] if len(extract.text)>MAX_TEXT else [])))
+    except (TimeoutError, socket.timeout):
+        return fail(source,"OUTCOME_UNKNOWN")
+    except ValueError as e:
+        code=str(e)
+        return fail(source,code if re.fullmatch(r"[A-Z_]{3,50}",code) else "INVALID_RESPONSE")
+    except (OSError,http.client.HTTPException,LookupError):
+        return fail(source,"FETCH_FAILED")
+
+def route(url: str) -> tuple[str,str]:
+    url=normalize_weixin_url(url)
+    p=parse_url(url); host=p.hostname
+    if host in {"x.com","www.x.com","twitter.com","www.twitter.com"}:
+        if _x.post_id(url): return "x",url
+        raise ValueError("INVALID_X_POST_URL")
+    if host in {"www.xiaohongshu.com","xiaohongshu.com"}:
+        return "xiaohongshu",xhs_target(url)
+    if host=="mp.weixin.qq.com" and (re.fullmatch(r"/s/[A-Za-z0-9_-]+",p.path) or p.path=="/s"):
+        return "weixin",url
+    if host in {"weixin.sogou.com","xhslink.com","v.douyin.com","b23.tv","youtu.be"}:
+        if host=="youtu.be" and re.fullmatch(r"/[A-Za-z0-9_-]{11}",p.path): return "youtube","https://www.youtube.com/watch?v="+p.path[1:]
+        raise ValueError("ORIGINAL_PLATFORM_URL_REQUIRED")
+    if host in {"youtube.com","www.youtube.com","m.youtube.com"}:
+        v=dict(parse_qsl(p.query,max_num_fields=30)).get("v","")
+        if p.path=="/watch" and re.fullmatch(r"[A-Za-z0-9_-]{11}",v):
+            return "youtube","https://www.youtube.com/watch?v="+v
+        raise ValueError("INVALID_YOUTUBE_URL")
+    if host in {"bilibili.com","www.bilibili.com","m.bilibili.com"}:
+        m=re.fullmatch(r"/video/(BV[A-Za-z0-9]{10})/?",p.path)
+        if m: return "bilibili",m.group(1)
+        raise ValueError("INVALID_BILIBILI_URL")
+    if host in {"douyin.com","www.douyin.com"}:
+        m=re.fullmatch(r"/video/([0-9]{1,25})/?",p.path)
+        if m: return "douyin",m.group(1)
+        raise ValueError("INVALID_DOUYIN_URL")
+    return "web",url
+
+def _route_or_fail(url: str) -> tuple[str, str] | dict[str, Any]:
+    try:
+        return route(url)
+    except ValueError as e:
+        code = str(e)
+        return fail("lookup", code if re.fullmatch(r"[A-Z_]{3,60}", code) else "INVALID_URL")
+
+def _dispatch_url(platform: str, target: str) -> dict[str, Any]:
+    if platform == "x": return read_x_post(target)
+    if platform == "xiaohongshu": return opencli("xiaohongshu", "note", [target])
+    if platform == "youtube": return opencli("youtube", "transcript", [target])
+    if platform == "bilibili": return opencli("bilibili", "subtitle", [target])
+    if platform == "douyin": return opencli("douyin", "detail", [target])
+    return read_public(target, weixin=platform == "weixin")
+
+def read_url(url: str) -> dict[str,Any]:
+    """Read a public HTTPS URL, using platform-specific routes for X, Xiaohongshu, WeChat, YouTube, Bilibili and Douyin. Video routes return subtitles/metadata, not visual analysis."""
+    routed = _route_or_fail(url)
+    if isinstance(routed, dict):
+        return routed
+    return _dispatch_url(*routed)
+
+def read_comments(url: str, limit: int = 5) -> dict[str,Any]:
+    """Read publicly visible Xiaohongshu comments. Other platforms are not yet admitted."""
+    if not limit_ok(limit): return fail("lookup","INVALID_ARGUMENTS")
+    routed = _route_or_fail(url)
+    if isinstance(routed, dict):
+        return routed
+    platform, target = routed
+    if platform != "xiaohongshu": return fail("lookup","COMMENTS_NOT_SUPPORTED")
+    return opencli("xiaohongshu","comments",[target,"--limit",str(limit)],limit=limit)
+
+def read_media(url: str) -> dict[str,Any]:
+    """Return available media metadata or subtitles. Does not download files or claim to inspect pixels/audio."""
+    routed = _route_or_fail(url)
+    if isinstance(routed, dict):
+        return routed
+    platform, target = routed
+    if platform not in {"x","xiaohongshu","weixin","youtube","bilibili","douyin"}:
+        return fail("lookup","MEDIA_NOT_SUPPORTED")
+    out = _dispatch_url(platform, target)
+    if out.get("success"):
+        out["evidence_scope"] = "metadata_or_subtitles_only"
+    return out
+
+def get_user_posts(platform: Literal["x","douyin"], username: str, limit: int = 5) -> dict[str,Any]:
+    """Read public recent posts by an X handle or Douyin sec_uid; not followers or private messages."""
+    if not limit_ok(limit): return fail("lookup","INVALID_ARGUMENTS")
+    if platform=="x" and re.fullmatch(r"[A-Za-z0-9_]{1,15}",username):
+        return opencli("twitter","tweets",[username,"--limit",str(limit)],limit=limit)
+    if platform=="douyin" and re.fullmatch(r"[A-Za-z0-9_-]{10,128}",username) and not username.startswith("-"):
+        return opencli("douyin","user-videos",[username,"--limit",str(limit),"--with_comments","false"],limit=limit)
+    return fail("lookup","INVALID_ARGUMENTS")
+
+async def keyless_search(provider: str, query: str, limit: int) -> dict[str,Any]:
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    # Fixed official anonymous endpoints, never account aliases/credentials.
+    url, headers, tool = KEYLESS_PROVIDERS[provider]
+    args = (
+        {"query": query, "numResults": limit} if provider == "exa" else
+        {"query": query, "max_results": limit, "search_depth": "basic"}
+    )
+    async with asyncio.timeout(20):
+        async with streamablehttp_client(url,headers=headers,timeout=12,sse_read_timeout=12) as (r,w,_):
+            async with ClientSession(r,w) as s:
+                await s.initialize()
+                tools=await s.list_tools()
+                if tool not in {t.name for t in tools.tools}: return fail(provider,"TOOL_UNAVAILABLE")
+                response=await s.call_tool(tool,args)
+                if response.isError: return fail(provider,"UPSTREAM_ERROR")
+                # Only text evidence, never return tool metadata or raw credentials.
+                texts=[c.text[:MAX_TEXT] for c in response.content if c.type=="text" and c.text.strip()]
+                if not texts or not any(re.search(r"https?://",t) for t in texts):
+                    return fail(provider,"NO_VERIFIABLE_CONTENT")
+                for t in texts:
+                    try: payload=json.loads(t)
+                    except ValueError: payload=None
+                    if isinstance(payload,dict) and (payload.get("code") or payload.get("error")) and not payload.get("results"):
+                        code=str(payload.get("code") or payload.get("error")).lower()
+                        return fail(provider,"RATE_LIMIT" if any(w in code for w in ("limit","cap","quota")) else "UPSTREAM_ERROR")
+                    if re.search(r"(?i)(rate.limit|authentication required|unauthorized|quota exceeded|monthly keyless.*limit|pay via x402)",t[:1000]):
+                        return fail(provider,"RATE_LIMIT" if re.search(r"(?i)limit|quota|cap",t[:1000]) else "UPSTREAM_ERROR")
+                return bounded(result(provider,texts[:10],missing_fields=["search_snippets_not_full_content"],cost_mode="keyless"))
+
+async def search_web(query: str, limit: int = 5, region: Literal["global","china"]="global") -> dict[str,Any]:
+    """Search the web using existing official keyless Exa/Tavily routes. No paid account, crawl, research or automatic login."""
+    if not query_ok(query) or not limit_ok(limit) or region not in ("global","china"): return fail("lookup","INVALID_ARGUMENTS")
+    provider="tavily" if region=="china" else "exa"
+    try: return await keyless_search(provider,query,limit)
+    except TimeoutError: return fail(provider,"OUTCOME_UNKNOWN")
+    except Exception: return fail(provider,"UPSTREAM_ERROR")
+
+def get_docs(query: str, library: str = "", version: str = "") -> dict[str,Any]:
+    """Query Context7 technical documentation anonymously, with optional library/version."""
+    if not query_ok(query) or (library and not query_ok(library,100)) or (version and (not library or not query_ok(version,50))):
+        return fail("context7","INVALID_ARGUMENTS")
+    try:
+        args=["python3",str(ROOT/"context7.py"),query,"--no-key","--max-output-chars","30000","--timeout","15"]
+        if library: args.extend(["--library",library])
+        if version: args.extend(["--version",version])
+        rc,out,err=execute(args,timeout=35)
+        if rc not in (0,3): return fail("context7",classify({},err))
+        try: status=json.loads(err.decode().splitlines()[-1])
+        except (ValueError,IndexError): return fail("context7","INVALID_RESPONSE")
+        if status.get("status") not in {"ok","partial"}: return fail("context7","NO_VERIFIABLE_CONTENT")
+        content=out.decode(errors="replace").strip()
+        if not content: return fail("context7","NO_VERIFIABLE_CONTENT")
+        return result("context7",content[:MAX_TEXT],missing_fields=["source_and_version_require_verification"]+(["truncated_text"] if rc==3 else []),cost_mode="anonymous")
+    except subprocess.TimeoutExpired: return fail("context7","OUTCOME_UNKNOWN")
+    except (OSError,ValueError): return fail("context7","EXECUTION_FAILED")
+
+def get_capabilities() -> dict[str,Any]:
+    """List admitted read-only routes and limitations. Admission is not proof of live upstream availability."""
+    return {"success":True,"status":"ok","source":"lookup","platform_search":list(SEARCH),
+            "read_url":["x","xiaohongshu","weixin","youtube","bilibili","douyin","public HTTPS"],
+            "comments":["xiaohongshu"],"media":["x","xiaohongshu","weixin","youtube","bilibili","douyin"],
+            "user_posts":["x","douyin"],"web_search":["exa-keyless","tavily-keyless"],"docs":["context7-anonymous"],
+            "limitations":["no write/download/interactive browser","Xiaohongshu requires signed note URL or recent same-provider search","short links require original URL","subtitles/metadata are not visual evidence","no paid account fallback","admitted routes are not live health checks"]}
+
+def serve():
+    from mcp.server.fastmcp import FastMCP
+    from mcp.types import ToolAnnotations
+    server=FastMCP("lookup")
+    for fn in (read_x_post,search_web,search_platform,read_url,read_comments,read_media,get_user_posts,get_docs,get_capabilities):
+        server.tool(annotations=ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=fn is not get_capabilities))(fn)
+    server.run(transport="stdio")
+
+if __name__=="__main__":
+    serve()

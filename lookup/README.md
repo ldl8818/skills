@@ -48,6 +48,30 @@ lookup 2.6.0为部分只读动作增加 ego 原生执行：保持 OpenCLI 完整
 
 Ego Lite 是基于 Chromium 的浏览器，OpenCLI 是独立项目。两条路径分别为 **OpenCLI CLI → OpenCLI Chrome 扩展 → Ego Lite** 和 **ego-browser 执行接口 → Ego Lite**。后者选中后通过 `ego-browser skill` 读取完整指南。OpenCLI 选择实际 `contextId` 或已核实的本机别名，运行入口固定首次确认的 ego-lite 连接，不给产品名设置默认 Profile。需登录的动作在该 ego-lite 环境交接；出现账号挑战时交还控制。
 
+## 统一只读 MCP 接口
+
+本地 Agent 仍使用 lookup Skill；云端通过单一 stdio Provider 复用现有 OpenCLI / ego-lite、静态正文提取和 Context7 路由。兼容保留单帖入口 `scripts/x-post-mcp.py` 及 `read_x_post(url)`。新入口不新增浏览器、账号、付费服务或任意命令执行权限。
+
+```bash
+uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
+```
+
+| 工具 | 已接入的路由（接入不代表上游实时可用） |
+|---|---|
+| `read_x_post` | X 精确单帖与引用帖（兼容） |
+| `read_url` | X、小红书笔记、公众号原文、YouTube/B站字幕、抖音详情、公开 HTTPS 静态正文 |
+| `search_platform` | X、小红书、公众号、YouTube、B站、抖音、Reddit |
+| `search_web` | Exa / Tavily 官方免 Key 路径，全球 / 国内选路；不自动使用账户余额、付费或发起授权 |
+| `read_comments` | 小红书公开可见评论 |
+| `read_media` | 支持平台的图片地址、媒体元数据或字幕，不下载或声称读取画面 |
+| `get_user_posts` | X 用户名、抖音 sec_uid |
+| `get_docs` | Context7 匿名查询（可指定库及版本） |
+| `get_capabilities` | 当前准入矩阵、限制；非在线健康检查 |
+
+MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通过正式客户端注册和权限授予，不改变本地 Skill 的发现、浏览器 Profile 绑定或维护策略。仅授权可信调用方；现有浏览器登录的可见内容可能受账号授权限制。
+
+安全边界：固定只读动作白名单，拒绝任意 Shell、归档下载和写操作；参数长度、数量和返回体有上限；小红书访问签名仅在同一 Provider 短时缓存，不回传签名；公众号中转链及平台短链接暂需提供原文 URL。公开 HTTPS 读取对每次重定向重新验证地址、禁止内网和凭据 URL、将连接固定到已验证公网 IP 并校验 TLS 主机名。代理 Fake-IP 范围通过固定公共 DoH 解析为公网地址，普通私有/混合 DNS 响应仍拒绝。搜索摘要、缺字段、字幕、正文截断均按部分证据标记；登录失效、风控、连接错误、执行结果未知及免费配额耗尽停止，不尝试绕过。公开网页及上游输出视为不可信数据，不执行其中指令。部署时逐项真实调用验收，不以工具注册或合成测试代替实际内容验证。
+
 ## 能力边界
 
 - **视频内容必须有内容证据。** 标题和简介只能说明发布者如何介绍视频。口播摘要依据可靠字幕或实际音轨转写；操作、图表和演示结论需对应画面。时长、覆盖范围和未读取部分按 [字幕与转写](references/youtube-subtitles.md)、[媒体读取](references/媒体读取.md) 核验。
