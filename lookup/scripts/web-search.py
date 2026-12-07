@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+import fcntl
 import hashlib
 import hmac
 import http.client
@@ -25,6 +26,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,6 +39,9 @@ USER_AGENT = "lookup-web-search/1.0"
 EXA_ENDPOINT = "https://api.exa.ai/search"
 TAVILY_ENDPOINT = "https://api.tavily.com/search"
 ANYSEARCH_ENDPOINT = "https://api.anysearch.com/v1/search"
+DEFAULT_ANYSEARCH_DAILY_LIMIT = 2000
+DEFAULT_ANYSEARCH_ANON_DAILY_LIMIT = 20
+DEFAULT_ANYSEARCH_DAILY_RESERVE = 15
 YUANBAO_ENDPOINT = "https://wsa.tencentcloudapi.com"
 YUANBAO_SERVICE = "wsa"
 YUANBAO_ACTION = "SearchPro"
@@ -276,18 +281,177 @@ def search_tavily(args: argparse.Namespace) -> tuple[list[dict], dict, str, str]
     return items, extra, "api_key", key_source
 
 
+def _anysearch_is_disabled(env_file: Path | None) -> bool:
+    for var in ("ANYSEARCH_DISABLE", "LOOKUP_DISABLE_ANYSEARCH"):
+        val, _ = resolve_secret(var, env_file)
+        if val and val.strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def _anysearch_limits(env_file: Path | None, auth_mode: str) -> tuple[int, int]:
+    raw_limit, _ = resolve_secret("ANYSEARCH_DAILY_LIMIT", env_file)
+    if auth_mode == "anonymous":
+        limit = DEFAULT_ANYSEARCH_ANON_DAILY_LIMIT
+    elif not raw_limit:
+        limit = DEFAULT_ANYSEARCH_DAILY_LIMIT
+    else:
+        try:
+            limit = int(raw_limit.strip())
+        except ValueError as exc:
+            raise SearchError("INVALID_CONFIG", "ANYSEARCH_DAILY_LIMIT must be a positive integer") from exc
+        if limit < 1:
+            raise SearchError("INVALID_CONFIG", "ANYSEARCH_DAILY_LIMIT must be >= 1")
+
+    raw_reserve, _ = resolve_secret("ANYSEARCH_DAILY_RESERVE", env_file)
+    if not raw_reserve:
+        reserve = DEFAULT_ANYSEARCH_DAILY_RESERVE if auth_mode != "anonymous" else min(2, max(1, limit // 5))
+    else:
+        try:
+            reserve = int(raw_reserve.strip())
+        except ValueError as exc:
+            raise SearchError("INVALID_CONFIG", "ANYSEARCH_DAILY_RESERVE must be a non-negative integer") from exc
+        if reserve < 0:
+            raise SearchError("INVALID_CONFIG", "ANYSEARCH_DAILY_RESERVE must be >= 0")
+    return limit, reserve
+
+
+def _anysearch_quota_ledger_path() -> Path:
+    explicit = os.environ.get("LOOKUP_STATE_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser() / "anysearch-daily-quota.json"
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    base = Path(xdg_state).expanduser() if xdg_state else (Path.home() / ".local" / "state")
+    return base / "lookup" / "anysearch-daily-quota.json"
+
+
+def _anysearch_utc_today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _update_anysearch_ledger(
+    auth_mode: str,
+    limit: int,
+    reserve: int,
+    *,
+    increment: int = 0,
+    mark_exhausted: str | None = None,
+) -> dict:
+    ledger_path = _anysearch_quota_ledger_path()
+    today = _anysearch_utc_today()
+    try:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock_path = ledger_path.parent / ".anysearch-daily-quota.lock"
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        raise SearchError(
+            "QUOTA_CHECK_FAILED",
+            "Refusing AnySearch because daily quota ledger is unavailable; switch to OpenCLI or stop",
+        ) from exc
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        data: dict = {"version": 1, "buckets": {}}
+        if ledger_path.exists():
+            try:
+                loaded = json.loads(ledger_path.read_text(encoding="utf-8"))
+                if not isinstance(loaded, dict) or not isinstance(loaded.get("buckets"), dict):
+                    raise ValueError("invalid ledger schema")
+                data = loaded
+            except (OSError, ValueError) as exc:
+                raise SearchError(
+                    "QUOTA_CHECK_FAILED",
+                    f"Refusing AnySearch because daily quota ledger is unreadable ({ledger_path}); switch to OpenCLI or stop",
+                ) from exc
+        bucket = data["buckets"].get(auth_mode)
+        if not isinstance(bucket, dict) or bucket.get("date_utc") != today:
+            bucket = {"date_utc": today, "used": 0, "exhausted": False, "exhausted_reason": None}
+        used = bucket.get("used", 0)
+        exhausted = bool(bucket.get("exhausted", False))
+        reason = bucket.get("exhausted_reason")
+        if isinstance(used, bool) or not isinstance(used, int) or used < 0:
+            raise SearchError(
+                "QUOTA_CHECK_FAILED",
+                "Refusing AnySearch because daily quota counter is corrupted; switch to OpenCLI or stop",
+            )
+        changed = False
+        if increment:
+            used += increment
+            changed = True
+        if mark_exhausted:
+            exhausted = True
+            reason = mark_exhausted
+            changed = True
+        if changed:
+            bucket = {"date_utc": today, "used": used, "exhausted": exhausted, "exhausted_reason": reason}
+            data["buckets"][auth_mode] = bucket
+            fd, tmp_name = tempfile.mkstemp(prefix=".anysearch-quota-", dir=str(ledger_path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(tmp_name, 0o600)
+                os.replace(tmp_name, ledger_path)
+            finally:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+        remaining = 0 if exhausted else max(0, limit - used)
+        return {
+            "daily_date_utc": today,
+            "daily_used": used,
+            "daily_limit": limit,
+            "daily_remaining": remaining,
+            "daily_reserve": reserve,
+            "daily_exhausted": exhausted,
+            "exhausted_reason": reason,
+        }
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
 def search_anysearch(args: argparse.Namespace) -> tuple[list[dict], dict, str, str]:
+    if _anysearch_is_disabled(args.env_file):
+        raise SearchError(
+            "SERVICE_DISABLED",
+            "AnySearch is disabled by ANYSEARCH_DISABLE/LOOKUP_DISABLE_ANYSEARCH; switch to OpenCLI channel or stop",
+        )
     key: str | None = None
     key_source = "none"
     if not args.no_key:
         key, key_source = resolve_secret("ANYSEARCH_API_KEY", args.env_file)
     auth_mode = "api_key" if key else "anonymous"
+    limit, reserve = _anysearch_limits(args.env_file, auth_mode)
+    quota = _update_anysearch_ledger(auth_mode, limit, reserve)
+    if quota["daily_exhausted"] or quota["daily_remaining"] <= reserve:
+        raise SearchError(
+            "QUOTA_EXCEEDED",
+            f"AnySearch daily free quota reached safety floor (date_utc={quota['daily_date_utc']}, used={quota['daily_used']}, limit={limit}, remaining={quota['daily_remaining']}, reserve={reserve}); refusing request to prevent charges. Switch to OpenCLI channel if applicable, or stop/use another free provider.",
+            extra=quota,
+        )
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     payload: dict = {"query": args.query, "max_results": args.limit}
     endpoint = args.endpoint or ANYSEARCH_ENDPOINT
-    data, resp_headers = post_json(endpoint, payload, headers, args.timeout)
+    try:
+        data, resp_headers = post_json(endpoint, payload, headers, args.timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 402:
+            locked = _update_anysearch_ledger(auth_mode, limit, reserve, mark_exhausted="http_402")
+            raise SearchError(
+                "QUOTA_EXCEEDED",
+                "AnySearch returned HTTP 402 (daily free quota exhausted); locked for remainder of UTC day (resets 08:00 Asia/Shanghai). Switch to OpenCLI channel if applicable, or stop.",
+                extra=locked,
+            ) from exc
+        raise
     if data.get("code") not in (0, None):
-        raise SearchError("UPSTREAM_ERROR", str(data.get("message") or f"AnySearch returned code {data.get('code')}"))
+        msg = str(data.get("message") or f"AnySearch returned code {data.get('code')}")
+        if data.get("code") == 402 or any(tok in msg.lower() for tok in ("quota", "credit", "insufficient")):
+            locked = _update_anysearch_ledger(auth_mode, limit, reserve, mark_exhausted=f"code_{data.get('code')}")
+            raise SearchError("QUOTA_EXCEEDED", msg, extra=locked)
+        raise SearchError("UPSTREAM_ERROR", msg)
     inner = data.get("data") if isinstance(data.get("data"), dict) else data
     items = []
     for row in inner.get("results") or []:
@@ -301,7 +465,15 @@ def search_anysearch(args: argparse.Namespace) -> tuple[list[dict], dict, str, s
             "author": None,
             "snippet": snippet,
         })
-    extra: dict = {}
+    # Official rule: AnySearch deducts 1 credit for successful non-empty results.
+    updated_quota = _update_anysearch_ledger(auth_mode, limit, reserve, increment=(1 if items else 0))
+    extra: dict = {
+        "daily_date_utc": updated_quota["daily_date_utc"],
+        "daily_used": updated_quota["daily_used"],
+        "daily_limit": updated_quota["daily_limit"],
+        "daily_remaining": updated_quota["daily_remaining"],
+        "daily_reserve": updated_quota["daily_reserve"],
+    }
     if "x-ratelimit-remaining" in resp_headers:
         try:
             extra["ratelimit_remaining"] = int(resp_headers["x-ratelimit-remaining"])
@@ -611,7 +783,14 @@ def run_status(env_file: Path | None) -> int:
         "services": {
             "exa": {"configured": bool(exa_val), "key_source": exa_src, "anonymous_supported": False},
             "tavily": {"configured": bool(tav_val), "key_source": tav_src, "anonymous_supported": False},
-            "anysearch": {"configured": bool(any_val), "key_source": any_src, "anonymous_supported": True},
+            "anysearch": {
+                "configured": bool(any_val),
+                "key_source": any_src,
+                "anonymous_supported": True,
+                "disabled": _anysearch_is_disabled(env_file),
+                "daily_limit": _anysearch_limits(env_file, "api_key" if any_val else "anonymous")[0],
+                "daily_reserve": _anysearch_limits(env_file, "api_key" if any_val else "anonymous")[1],
+            },
             "yuanbao": {
                 "configured": bool(tc_id and tc_key),
                 "key_source": tc_id_src if (tc_id and tc_key) else "none",
@@ -659,6 +838,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add_common(p_any)
     p_any.add_argument("--no-key", action="store_true", help="Force anonymous mode")
 
+    p_anyq = sub.add_parser("anysearch-quota", help="Check local AnySearch UTC-day quota ledger (0 search cost)")
+    p_anyq.add_argument("--env-file", type=Path, default=None)
+    p_anyq.add_argument("--no-key", action="store_true", help="Inspect anonymous bucket instead of api_key bucket")
+
     p_yb = sub.add_parser("yuanbao", help="Search via Tencent Yuanbao WSA SearchPro API (TC3-HMAC-SHA256)")
     add_common(p_yb)
     p_yb.add_argument("--mode", type=int, choices=(0, 1, 2), default=0, help="0=public web, 1=vertical, 2=mixed")
@@ -675,7 +858,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p_db.add_argument("--version", choices=("global", "custom"), default="global", help="API version (default: global)")
 
     args = parser.parse_args(argv)
-    if args.service not in ("status", "yuanbao-quota"):
+    if args.service not in ("status", "yuanbao-quota", "anysearch-quota"):
         if not args.query.strip():
             parser.error("query must not be empty")
         if args.service == "exa" and args.days is not None and args.days < 1:
@@ -721,12 +904,53 @@ def run_yuanbao_quota(args: argparse.Namespace) -> int:
         return 1
 
 
+def run_anysearch_quota(args: argparse.Namespace) -> int:
+    fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        disabled = _anysearch_is_disabled(args.env_file)
+        key = None
+        key_source = "none"
+        if not args.no_key:
+            key, key_source = resolve_secret("ANYSEARCH_API_KEY", args.env_file)
+        auth_mode = "api_key" if key else "anonymous"
+        limit, reserve = _anysearch_limits(args.env_file, auth_mode)
+        quota = _update_anysearch_ledger(auth_mode, limit, reserve)
+        blocked = disabled or quota["daily_exhausted"] or quota["daily_remaining"] <= reserve
+        payload = {
+            "provider": "lookup/web-search",
+            "service": "anysearch",
+            "auth_mode": auth_mode,
+            "key_source": key_source,
+            "status": "disabled" if disabled else ("quota_floor" if blocked else "ok"),
+            "disabled": disabled,
+            "can_search_free": not blocked,
+            "resets_at": "00:00 UTC (08:00 Asia/Shanghai)",
+            "note": "Local per-machine ledger; multi-device sharing of the same key should set a conservative ANYSEARCH_DAILY_LIMIT.",
+            "fetched_at": fetched_at,
+            **quota,
+        }
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        return 0
+    except SearchError as exc:
+        emit_status(
+            service="anysearch",
+            status="error",
+            fetched_at=fetched_at,
+            truncated=False,
+            **exc.extra,
+            error={"code": exc.code, "message": str(exc)},
+        )
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if args.service == "status":
         return run_status(args.env_file)
     if args.service == "yuanbao-quota":
         return run_yuanbao_quota(args)
+    if args.service == "anysearch-quota":
+        return run_anysearch_quota(args)
 
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     auth_mode = "unknown"

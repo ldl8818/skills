@@ -1,6 +1,6 @@
 # 公众号正文与跳转
 
-公众号文章发现优先使用腾讯元宝 WSA（`python3 scripts/web-search.py yuanbao ...`）；**当元宝免费次数用完（收到 `QUOTA_EXCEEDED` / HTTP 402 或已确认额度耗尽）时，切换到 OpenCLI 通道（`node scripts/opencli-run.mjs weixin search ...`）**。已知公众号原文链接时先使用合适的专用读取能力。OpenCLI `weixin/search` 有时返回 `weixin.sogou.com/link?url=...` 中转链；它不是文章正文地址，可能需要浏览器执行跳转。
+微信公众号／微信生态文章发现严格按 **腾讯元宝 WSA（`web-search.py yuanbao`）→ AnySearch（`web-search.py anysearch`）→ OpenCLI 通道（`opencli-run.mjs weixin search`）→ `ego-lite` 浏览器（`ego-browser` Skill）** 逐级执行：元宝免费余量触底（`<=15`）或禁用时先切 AnySearch，AnySearch 搜不到或日额度触底再切 OpenCLI，OpenCLI 仍无结果或解析受阻时由 `ego-lite` 最终兜底（遇验证码、登录、风控仍交接人工）。已知公众号原文链接时先使用合适的专用读取能力。OpenCLI `weixin/search` 有时返回 `weixin.sogou.com/link?url=...` 中转链；它不是文章正文地址，可能需要浏览器执行跳转。
 
 ## 核对目标与正文
 

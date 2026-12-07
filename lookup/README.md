@@ -4,9 +4,11 @@
 
 用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.7.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
+![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
+
 ### 你能直接感受到的几个好处
 
-- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路搜索，国内和海外按信源自动选路。对免费用完会自动转按量扣费的腾讯元宝 WSA，每次搜索前先零消耗核对实时余量，剩 `<= 15` 次或查询异常直接刹停、公众号检索转走零费用的 OpenCLI，也能一键禁用。
+- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路搜索，按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。腾讯元宝每次搜索前零消耗核对实时余量、剩 `<= 15` 次或异常即硬停；AnySearch 内置每日 2,000 次硬停账本与 HTTP 402 当日秒锁，均支持一键禁用。
 - **主流平台一套打通，入口不打架**：完整融合 Agent Reach（14 个原生渠道、40 个动作）与 OpenCLI（170 个站点、1,289 条公开命令，托管兼容至 2.0.3），并把竞争 Skill 留在自动发现之外。公众号、小红书、X / Twitter、YouTube、B站、抖音、V2EX、Reddit 都能直接一句话查。
 - **静默拿重点，不乱开浏览器**：小红书笔记、B站字幕支持同入口 ego 原生执行并按需裁剪字段，省时间也省 Token；确需浏览器做动态读取或本地 UI 验收时按任务独立管理生命周期，用完自动关闭标签页。
 - **网站改版不卡死日常思路**：日常查资料碰到平台改版失效（排除登录、风控、断连），允许先切 `ego-lite` 兜底 1 次把结果交给你，顺带标出失效动作；只有明确要修适配器时才进入最多 3 轮维护修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。登录、验证码和风控一律交接人工（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
@@ -41,7 +43,7 @@
 
 | 平台与请求示例 | 可调用的路径 | 已真实验证 | 依赖环境或尚未完整验证 |
 |---|---|---|---|
-| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | 默认优先腾讯元宝 WSA（免费余量 `<= 15` 或禁用时自动切 OpenCLI `weixin/search`）；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
+| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | 腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
 | X：看看最近两天某工具的讨论，附作者、时间和原帖。 | OpenCLI 搜索、thread／download等适用动作，按缺口补证 | 两类搜索、原 thread 动作与单帖原图下载 | thread包含回复，须按作者和回复关系区分；单帖下载的2.0.2补丁与覆盖见执行参考。完整作者时间线和评论全量仍未逐一验收。 |
 | 小红书：读这篇笔记，并下载它的全部图片。 | 优先 OpenCLI search／note／download，按实际动作缺口换路 | 新版搜索布局修复后返回5条候选，同一笔记正文与6张图片经 CLI 复验 | 新布局需定向 override；历史 `SECURITY_BLOCK` 不代表当前所有动作失效，当前挑战仍停止相关操作。依赖指定 Profile 登录态与完整访问链接。 |
 | B站：找最新教程，说明视频实际讲了什么。 | OpenCLI、可选 bili-cli、Ego Lite | OpenCLI 取得685段字幕，浏览器核对及最新发布排序通过 | 字幕需能获取且语义可靠；未逐一验证全部 CLI 动作，也未完整观看全部画面。 |
@@ -170,7 +172,7 @@ Ego 原操作已完成或取消后，可用 `lookup upgrade ego-browser --retry`
 
 ## 按需依赖
 
-统一 API Key 直连（`scripts/web-search.py` 读取 `~/.config/lookup/search.env`，模板见 [`.env.example`](.env.example)）与 `mcporter` 兜底配置及额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。选路按内容来源而非语言：国内内容优先 AnySearch → 腾讯元宝 WSA（公众号／腾讯生态优先）→ 豆包 → Tavily → Exa；海外／技术优先 Exa → Tavily → AnySearch。Exa 免 Key 独立自检继续保留；上表其他平台沿用注明的既有基线。
+统一 API Key 直连（`scripts/web-search.py` 读取 `~/.config/lookup/search.env`，模板见 [`.env.example`](.env.example)）与 `mcporter` 兜底配置及额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。选路按内容来源而非语言：微信生态优先腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；普通国内优先 AnySearch → 腾讯元宝 WSA → 豆包 → OpenCLI（命中平台）→ Tavily → Exa → `ego-lite`；海外／技术优先 Exa → Tavily → AnySearch → 腾讯元宝 WSA → OpenCLI → `ego-lite`。Exa 免 Key 独立自检继续保留；上表其他平台沿用注明的既有基线。
 
 | 依赖 | 用途与边界 |
 |---|---|

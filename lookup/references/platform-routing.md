@@ -26,7 +26,7 @@
 | YouTube | yt-dlp 搜索、人工／自动字幕；按需 OpenCLI transcript、已配置 ASR | 字幕参考 [youtube-subtitles.md](youtube-subtitles.md)；元数据、字幕、口播和画面分别标记 |
 | 小红书 | OpenCLI `xiaohongshu/search / note / comments / download` | 保留搜索结果中的完整可访问 URL、`xsec_token`／`xsec_source`；不能删参数后用裸 ID 盲读；search 失败不禁用 note／download |
 | B站 | bili-cli 搜索／详情；OpenCLI 搜索／字幕；按需音频转写 | 搜索、字幕、音频是不同动作；实际结果缺时间时不能证明最新 |
-| 公众号 | 搜索优先元宝 WSA（`web-search.py yuanbao`），免费次数用完切 OpenCLI `weixin/search`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
+| 公众号 | 搜索：`yuanbao` → `anysearch` → OpenCLI `weixin/search` → `ego-lite`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
 | Douyin | OpenCLI `douyin/search / detail`；有需要再发现 `user-videos` 等动作 | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；下载落盘与多模态逐字稿交 `video-downloader`；缺少发布时间不证明最近；不可见互动数保持未知 |
 
 具体参数从当前命令帮助读取；必要合约由台账与 selftest 核对，不在本文重复保存平台命令清单。

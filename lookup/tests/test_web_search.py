@@ -59,8 +59,11 @@ class MockSearchHandler(http.server.BaseHTTPRequestHandler):
             if MockSearchHandler.last_body.get("query") == "bad-auth":
                 self._send_json(401, {"code": 401, "message": "invalid api key"})
                 return
+            if MockSearchHandler.last_body.get("query") == "quota-402":
+                self._send_json(402, {"code": 402, "message": "daily free quota exhausted"})
+                return
             if MockSearchHandler.last_body.get("query") == "app-err":
-                self._send_json(200, {"code": 429, "message": "daily quota reached"})
+                self._send_json(200, {"code": 500, "message": "upstream gateway error"})
                 return
             self._send_json(200, {
                 "code": 0,
@@ -268,6 +271,59 @@ class WebSearchTests(unittest.TestCase):
         app_err = self.run_cli("anysearch", "app-err", "--endpoint", f"{self.base_url}/anysearch")
         self.assertEqual(app_err.returncode, 1)
         self.assertEqual(json.loads(app_err.stderr.strip())["error"]["code"], "UPSTREAM_ERROR")
+
+    def test_anysearch_daily_quota_floor_http402_lock_disable_and_corrupt_ledger(self):
+        # 1. Local daily safety floor (limit=17, reserve=15 -> allows 2 calls, blocks 3rd before network)
+        lim_env = {"ANYSEARCH_DAILY_LIMIT": "17", "ANYSEARCH_DAILY_RESERVE": "15"}
+        r1 = self.run_cli("anysearch", "query-1", "--endpoint", f"{self.base_url}/anysearch", extra_env=lim_env)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(json.loads(r1.stderr.strip())["daily_used"], 1)
+
+        r2 = self.run_cli("anysearch", "query-2", "--endpoint", f"{self.base_url}/anysearch", extra_env=lim_env)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(json.loads(r2.stderr.strip())["daily_remaining"], 15)
+
+        MockSearchHandler.last_body = None
+        r3 = self.run_cli("anysearch", "query-3", "--endpoint", f"{self.base_url}/anysearch", extra_env=lim_env)
+        self.assertEqual(r3.returncode, 1)
+        self.assertEqual(json.loads(r3.stderr.strip())["error"]["code"], "QUOTA_EXCEEDED")
+        self.assertIsNone(MockSearchHandler.last_body)
+
+        # Read-only anysearch-quota reflects blocked floor
+        q = self.run_cli("anysearch-quota", extra_env=lim_env)
+        self.assertEqual(q.returncode, 0, q.stderr)
+        q_data = json.loads(q.stdout)
+        self.assertFalse(q_data["can_search_free"])
+        self.assertEqual(q_data["daily_used"], 2)
+
+        # 2. HTTP 402 locks remainder of UTC day even with higher limit
+        high_env = {"ANYSEARCH_DAILY_LIMIT": "2000", "ANYSEARCH_DAILY_RESERVE": "15"}
+        hit_402 = self.run_cli("anysearch", "quota-402", "--endpoint", f"{self.base_url}/anysearch", extra_env=high_env)
+        self.assertEqual(hit_402.returncode, 1)
+        self.assertEqual(json.loads(hit_402.stderr.strip())["error"]["code"], "QUOTA_EXCEEDED")
+
+        MockSearchHandler.last_body = None
+        after_402 = self.run_cli("anysearch", "normal-after-402", "--endpoint", f"{self.base_url}/anysearch", extra_env=high_env)
+        self.assertEqual(after_402.returncode, 1)
+        self.assertEqual(json.loads(after_402.stderr.strip())["error"]["code"], "QUOTA_EXCEEDED")
+        self.assertIsNone(MockSearchHandler.last_body)
+
+        # 3. Explicit disable switch blocks before ledger/network
+        dis = self.run_cli(
+            "anysearch", "blocked", "--endpoint", f"{self.base_url}/anysearch",
+            extra_env={"ANYSEARCH_DISABLE": "1"},
+        )
+        self.assertEqual(dis.returncode, 1)
+        self.assertEqual(json.loads(dis.stderr.strip())["error"]["code"], "SERVICE_DISABLED")
+
+        # 4. Corrupt ledger fails closed without dispatching network call
+        ledger = self.tmp_home / ".local/state/lookup/anysearch-daily-quota.json"
+        ledger.write_text("{corrupt", encoding="utf-8")
+        MockSearchHandler.last_body = None
+        corrupt = self.run_cli("anysearch", "blocked-corrupt", "--endpoint", f"{self.base_url}/anysearch")
+        self.assertEqual(corrupt.returncode, 1)
+        self.assertEqual(json.loads(corrupt.stderr.strip())["error"]["code"], "QUOTA_CHECK_FAILED")
+        self.assertIsNone(MockSearchHandler.last_body)
 
     def test_yuanbao_tc3_signing_double_json_pages_and_error_mapping(self):
         res = self.run_cli("yuanbao", "微信AI搜索", "--limit", "5", "--mode", "2", "--freshness", "d7",
