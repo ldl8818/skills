@@ -21,6 +21,41 @@ class MockSearchHandler(http.server.BaseHTTPRequestHandler):
     last_headers: dict[str, str] = {}
     last_body: dict = {}
 
+    def do_GET(self):
+        MockSearchHandler.last_path = self.path
+        MockSearchHandler.last_headers = {k.lower(): v for k, v in self.headers.items()}
+        if self.path == "/tavily/usage":
+            self._send_json(200, {
+                "account": {
+                    "current_plan": "Researcher",
+                    "plan_usage": 2,
+                    "plan_limit": 1000,
+                    "paygo_usage": 0,
+                }
+            })
+            return
+        if self.path == "/tavily-paid/usage":
+            self._send_json(200, {
+                "account": {
+                    "current_plan": "Project",
+                    "plan_usage": 997,
+                    "plan_limit": 1000,
+                    "paygo_usage": 0,
+                }
+            })
+            return
+        if self.path == "/tavily-paygo/usage":
+            self._send_json(200, {
+                "account": {
+                    "current_plan": "Researcher",
+                    "plan_usage": 1000,
+                    "plan_limit": 1000,
+                    "paygo_usage": 1,
+                }
+            })
+            return
+        self._send_json(404, {"error": "unknown GET endpoint"})
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length else b"{}"
@@ -89,8 +124,8 @@ class MockSearchHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(200, {
                         "Response": {
                             "QuotaCount": 2000,
-                            "UsedCount": 1985,
-                            "RemainingCount": 15,
+                            "UsedCount": 1997,
+                            "RemainingCount": 3,
                             "RequestId": "req-quota-low",
                         }
                     })
@@ -131,7 +166,7 @@ class MockSearchHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/doubao-global":
             if MockSearchHandler.last_body.get("query") == "quota-err":
                 self._send_json(200, {
-                    "ResponseMetadata": {"Error": {"Code": "QuotaExceeded", "Message": "monthly limit reached"}}
+                    "ResponseMetadata": {"Error": {"Code": "QuotaLimitExceeded", "Message": "monthly limit reached"}}
                 })
                 return
             self._send_json(200, {
@@ -317,8 +352,10 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(json.loads(dis.stderr.strip())["error"]["code"], "SERVICE_DISABLED")
 
         # 4. Corrupt ledger fails closed without dispatching network call
-        ledger = self.tmp_home / ".local/state/lookup/anysearch-daily-quota.json"
-        ledger.write_text("{corrupt", encoding="utf-8")
+        ledger_dir = self.tmp_home / ".local/state/lookup/quota"
+        any_ledgers = list(ledger_dir.glob("anysearch-*.json"))
+        self.assertTrue(any_ledgers)
+        any_ledgers[0].write_text("{corrupt", encoding="utf-8")
         MockSearchHandler.last_body = None
         corrupt = self.run_cli("anysearch", "blocked-corrupt", "--endpoint", f"{self.base_url}/anysearch")
         self.assertEqual(corrupt.returncode, 1)
@@ -340,23 +377,28 @@ class WebSearchTests(unittest.TestCase):
         meta = json.loads(res.stderr.strip())
         self.assertEqual(meta["quota_total"], 2000)
         self.assertEqual(meta["quota_remaining"], 1987)
-        self.assertEqual(meta["quota_reserve"], 15)
+        self.assertEqual(meta["quota_reserve"], 3)
 
         err = self.run_cli("yuanbao", "auth-err", "--endpoint", f"{self.base_url}/yuanbao")
         self.assertEqual(err.returncode, 1)
         self.assertEqual(json.loads(err.stderr.strip())["error"]["code"], "AUTH_ERROR")
 
     def test_yuanbao_free_quota_hard_stop_and_disable_switch(self):
-        # 1. Quota at safety floor (remaining=15 <= reserve=15) blocks SearchPro completely
+        # 1. Quota at safety floor (remaining=3 <= reserve=3) blocks SearchPro completely
         low = self.run_cli("yuanbao", "公众号搜索", "--endpoint", f"{self.base_url}/yuanbao-low-quota")
         self.assertEqual(low.returncode, 1)
         low_meta = json.loads(low.stderr.strip())
         self.assertEqual(low_meta["error"]["code"], "QUOTA_EXCEEDED")
-        self.assertEqual(low_meta["quota_remaining"], 15)
+        self.assertTrue(low_meta["error"]["guard_blocked"])
+        self.assertEqual(low_meta["error"]["guard_reason"], "floor")
+        self.assertEqual(low_meta["effective_remaining"], 3)
         self.assertEqual(MockSearchHandler.last_headers.get("x-tc-action"), "GetFreeQuota")
 
-        # 2. Broken GetFreeQuota fails closed and never dispatches SearchPro
-        broken = self.run_cli("yuanbao", "公众号搜索", "--endpoint", f"{self.base_url}/yuanbao-quota-broken")
+        # 2. Broken GetFreeQuota fails closed and never dispatches SearchPro (fresh key avoids step-1 cooldown)
+        broken = self.run_cli(
+            "yuanbao", "公众号搜索", "--endpoint", f"{self.base_url}/yuanbao-quota-broken",
+            extra_env={"TENCENT_WSA_SECRET_ID": "AKIDbroken"},
+        )
         self.assertEqual(broken.returncode, 1)
         self.assertEqual(json.loads(broken.stderr.strip())["error"]["code"], "QUOTA_CHECK_FAILED")
         self.assertEqual(MockSearchHandler.last_headers.get("x-tc-action"), "GetFreeQuota")
@@ -369,8 +411,11 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(disabled.returncode, 1)
         self.assertEqual(json.loads(disabled.stderr.strip())["error"]["code"], "SERVICE_DISABLED")
 
-        # 4. Read-only yuanbao-quota subcommand reports live remaining count
-        q = self.run_cli("yuanbao-quota", "--endpoint", f"{self.base_url}/yuanbao")
+        # 4. Read-only yuanbao-quota subcommand reports live remaining count (after clearing cooldown via new key)
+        q = self.run_cli(
+            "yuanbao-quota", "--endpoint", f"{self.base_url}/yuanbao",
+            extra_env={"TENCENT_WSA_SECRET_ID": "AKIDfreshkey"},
+        )
         self.assertEqual(q.returncode, 0, q.stderr)
         q_data = json.loads(q.stdout)
         self.assertTrue(q_data["can_search_free"])

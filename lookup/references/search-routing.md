@@ -67,30 +67,30 @@
 
 | 服务 | 免费口径 | 默认成本控制 |
 |---|---|---|
-| [腾讯元宝（WSA）](https://cloud.tencent.com/document/product/1806/121798) | 免费额度 2,000 次（超额默认转按量后付费日结：通用版4元/千次、旗舰版26元/千次，欠费24小时才停服） | `web-search.py` 调用前强制实时查 `GetFreeQuota`（0消耗），剩余 `<=15`（`YUANBAO_FREE_QUOTA_RESERVE`）或查询失败即 Fail-Closed 硬停并按场景序切下一免费通道；支持 `YUANBAO_DISABLE=1` 一键禁用 |
-| [AnySearch](https://www.anysearch.com/docs/usage-and-rate-limits) | Free 每天 1,000 次（10 QPS）；Student／Developer 认证每天 2,000 次（20 QPS），每日 00:00 UTC（北京时间 08:00）重置；免费耗尽返回 HTTP 402（不自动扣卡，但若买过 Pro 预付包会先扣包）；免 Key 匿名 20 次/天按 IP 限流 | `web-search.py` 内置按 UTC 日重置的本地硬停账本（默认上限 `2,000`／留余量 `15`，Free 账号或多机共用可调低 `ANYSEARCH_DAILY_LIMIT`）+ 收到 402 当日秒锁 + `ANYSEARCH_DISABLE=1` 一键禁用；触底按场景序切下一免费通道 |
-| [Tavily](https://docs.tavily.com/documentation/api-credits) | 账户每月1000 credits；basic 一次1 credit、advanced 一次2 credits；免 Key 另有服务端限流 | 普通搜索显式使用 basic，不自动启用 advanced／crawl／research |
-| [Exa](https://exa.ai/pricing) | 当前账户每月10美元 credits，按接口及结果计价；官方免 Key MCP 有独立限流 | 免 Key 不加认证；API Key 直连默认 `type=auto` + `contents.highlights` |
-| [豆包](https://docs.volcengine.com/docs/networked-search/networked-search?lang=zh) | 每个火山账号每月500次，Global／Custom 共用 | 搜索专用 Key，确认超额边界；不启用额外模型加工 |
+| [腾讯元宝（WSA）](https://cloud.tencent.com/document/product/1806/121798) | 免费额度 2,000 次（超额默认转按量后付费日结：通用版4元/千次、旗舰版26元/千次，欠费24小时才停服） | 统一 `quota_guard.py` 托管：调用前实时查 `GetFreeQuota`（0消耗）+ 迟滞窗口与在途扣减，剩 `<=3`（硬下限3）或查额异常 Fail-Closed 硬停，`UsedCount > QuotaCount` 永久熔断 |
+| [AnySearch](https://www.anysearch.com/docs/usage-and-rate-limits) | Free 每天 1,000 次；Developer 认证每天 2,000 次，每日 00:00 UTC（北京时间 08:00）重置；免费耗尽返 HTTP 402（不扣卡，但买过 Pro 包会先扣包）；匿名 20 次/天 | 统一 `quota_guard.py` 托管：默认余量 `0`（100% 用满免费额）+ 预占结算防并发 + HTTP 402 当日秒锁；买过 Pro 包可自行调高 `LOOKUP_ANYSEARCH_RESERVE` |
+| [Tavily](https://docs.tavily.com/documentation/api-credits) | Free Researcher 每月 1,000 credits（不开 Pay-as-you-go 不扣费）；basic 每次 1 credit、advanced 每次 2 credits；`/usage` 限流 10 次/10分钟 | 统一 `quota_guard.py` 托管：缓存同步官方 `/usage`（300s / 逼近下限 130s，single-flight 防撞限流）；免费套餐余量 `0`，非免费计划自动升档 `reserve=3`，`paygo_usage > 0` 永久熔断 |
+| [Exa](https://exa.ai/docs/admin/billing) | Starter 每月 1 号（UTC）重置 $10 免费额度，用完返 HTTP 402（未开 Auto-recharge 不扣费）；响应返回 `costDollars.total` | 统一 `quota_guard.py` 托管：按 `--limit` 最坏美元预占、按真实 `costDollars.total` 结算，默认余量 `0` + HTTP 402 当月秒锁 |
+| [豆包](https://docs.volcengine.com/docs/networked-search/networked-search?lang=zh) | 每个火山账号每月 500 次（Global／Custom 共用），支持按量后付费 | 统一 `quota_guard.py` 托管：按北京时间自然月总次数 `500` 计数，默认余量 `5`（硬下限5，超时同样计入），超额错误当月秒锁；建议控制台确认未开后付费或设预算告警 |
 
 ### 统一 API Key 直连入口（推荐）
 
 为避免 OAuth 闲置过期及桌面端不继承 Shell 环境变量，推荐通过零依赖标准库脚本 `scripts/web-search.py` 统一读取本机 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env`（`600` 权限，不进 Git 仓库）直连各家官方 REST API。首次配置可直接复制随仓模板 [`.env.example`](../.env.example)：`mkdir -p ~/.config/lookup && cp .env.example ~/.config/lookup/search.env && chmod 600 ~/.config/lookup/search.env`。脚本按需单键读取、绝不把其他密钥注入第三方进程。
 
 ```bash
-python3 scripts/web-search.py status                                          # 离线检查哪些 Key 已配置（绝不回显密钥）
+python3 scripts/web-search.py status                                          # 离线检查密钥与守卫状态（绝不回显密钥）
+python3 scripts/web-search.py quota [all|anysearch|yuanbao|doubao|tavily|exa] # 查看全部或单渠道实时／本地余量（0 搜索消耗）
+python3 scripts/web-search.py guard disable <all|provider>                    # 持久化禁用（跨进程生效，不改 .env）
+python3 scripts/web-search.py guard enable <all|provider>                     # 解除持久化禁用并清理熔断
 python3 scripts/web-search.py anysearch "<搜索词>" --limit 5                  # 有 Key 走账号，无 Key 自动匿名
-python3 scripts/web-search.py anysearch-quota                                 # 查看本机 AnySearch 当日配额账本（0 消耗）
 python3 scripts/web-search.py yuanbao "<国内搜索词>" --limit 5 [--freshness d7]
-python3 scripts/web-search.py yuanbao-quota                                   # 实时查询元宝剩余免费次数（0 消耗）
 python3 scripts/web-search.py doubao "<国内搜索词>" --limit 5 [--version global|custom]
 python3 scripts/web-search.py exa "<海外/技术搜索词>" --limit 5 [--days 7]
 python3 scripts/web-search.py tavily "<搜索词>" --limit 5 [--time-range week]
 ```
 
 - 密钥查找顺序：当前进程环境变量 → `--env-file` → `${LOOKUP_CONFIG_DIR}/search.env` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env` → 隔离 Profile 客户端的 `$AGY_REAL_HOME/.config/lookup/search.env` 只读回退。
-- `exa` 与 `tavily` 缺 Key 时返回 `KEY_NOT_CONFIGURED`（exit 1），此时再回退下方 `mcporter` OAuth 或免 Key 入口；`anysearch` 缺 Key 时自动走匿名模式，明确 401／403 不回退匿名。
-- `yuanbao` 使用纯标准库 TC3-HMAC-SHA256 签名调用 `wsa.tencentcloudapi.com`（`SearchPro` / `2025-05-08`），每次搜索前强制调用只读 `GetFreeQuota` 实时核对免费余量，剩余 `<=15`（可通过 `YUANBAO_FREE_QUOTA_RESERVE` 调整）或配额接口异常时默认 Fail-Closed 拒绝发起 `SearchPro` 以彻底避免转入按量后付费，并支持 `YUANBAO_DISABLE=1` 一键禁用。
+- **统一防扣费门禁（`scripts/quota_guard.py`）**：全部 5 个渠道强制走「短持锁预占 → 锁外探针／搜索 → 短持锁结算」，独立按 `<provider>-<account_fp>.json` 分账本并隔离 `AGY_REAL_HOME` 状态根。全局总闸 `LOOKUP_DISABLE_ALL=1`、单渠道开关 `LOOKUP_DISABLE_<PROVIDER>=1`（兼容旧变量名，拼错值或非数字余量 Fail-Closed 停用）；配置只能调严（不能低于各档硬下限或高于官方免费上限）。注意：经 `mcporter` OAuth 旁路或其他脚本外部消耗的同 Key 用量，无远端查额 API 的豆包／Exa 账本无法感知，控制台关闭后付费与费用告警仍是第一道保险。
 
 ### 账号入口接入与验证
 

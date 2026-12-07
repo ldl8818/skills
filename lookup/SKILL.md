@@ -26,7 +26,7 @@ metadata:
 | **YouTube**（搜索／字幕） | `T0` | `yt-dlp`（搜索与字幕）→ `opencli-run.mjs youtube transcript` | 字幕清洗用 `scripts/clean-subtitles.py`；下载落盘与视觉逐字稿交 `video-downloader` |
 | **B站**（搜索／详情／字幕） | `T0` | `bili`（搜索／详情）或 `opencli-run.mjs bilibili <search\|subtitle>` | 字幕与音频分别验收；下载落盘交 `video-downloader` |
 | **抖音**（搜索／详情） | `T0` | `opencli-run.mjs douyin <search\|detail\|user-videos>` | 不可见互动占位0视为未知；下载落盘与多模态转写交 `video-downloader` |
-| **公众号**（搜索／保存） | `T1`→`T0` | 搜索：`yuanbao` → `anysearch` → `opencli-run.mjs weixin search` → `ego-lite`；保存：`opencli-run.mjs weixin download` | 微信生态优先元宝 WSA（余量 `<=15` 自动硬停）→ AnySearch → OpenCLI 微信通道（搜狗中转链需跳转解析）→ `ego-lite` + `ego-browser` 最终兜底，见 [weixin-article.md](references/weixin-article.md) |
+| **公众号**（搜索／保存） | `T1`→`T0` | 搜索：`yuanbao` → `anysearch` → `opencli-run.mjs weixin search` → `ego-lite`；保存：`opencli-run.mjs weixin download` | 微信生态优先元宝 WSA（统一 `quota_guard` 实时核余量，剩 `<=3` 硬停）→ AnySearch → OpenCLI 微信通道（搜狗中转链需跳转解析）→ `ego-lite` + `ego-browser` 最终兜底，见 [weixin-article.md](references/weixin-article.md) |
 | **已知静态网页正文** | `T0` | `bash scripts/fetch.sh "<url>"` | 仅请求原站本地提取；公开 URL 允许外发时可选 Jina |
 | **动态页／交互／登录／平台兜底** | `T0` | `ego-lite`（执行 `ego-browser skill` + `scripts/ego-run.mjs`） | 确需浏览器前先执行 [浏览器选路](references/浏览器选路.md#操作前选路)，禁用 Chrome 替代 |
 | **本地 Web UI 开发验收** | `T0` | 当前桌面客户端内置浏览器面板 → 无面板则 `ego-lite` | 转线上页面时重新选路；临时验收结束默认关闭空间 |

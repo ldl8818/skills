@@ -8,11 +8,11 @@
 
 ### 你能直接感受到的几个好处
 
-- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路搜索，按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。腾讯元宝每次搜索前零消耗核对实时余量、剩 `<= 15` 次或异常即硬停；AnySearch 内置每日 2,000 次硬停账本与 HTTP 402 当日秒锁，均支持一键禁用。
+- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路搜索，按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。全部 5 路统一走 `scripts/quota_guard.py` 防扣费门禁（预占 → 请求 → 结算、配置只许调严、持久开关 `guard disable/enable` 与一键查账 `quota all`）：服务端 402 硬停的 AnySearch / Tavily / Exa 默认余量 `0` 用满免费额度；后付费风险的腾讯元宝默认留极小安全垫 `3`（实时查官方余量）、豆包按月总次数 `500` 留安全垫 `5`。
 - **主流平台一套打通，入口不打架**：完整融合 Agent Reach（14 个原生渠道、40 个动作）与 OpenCLI（170 个站点、1,289 条公开命令，托管兼容至 2.0.3），并把竞争 Skill 留在自动发现之外。公众号、小红书、X / Twitter、YouTube、B站、抖音、V2EX、Reddit 都能直接一句话查。
 - **静默拿重点，不乱开浏览器**：小红书笔记、B站字幕支持同入口 ego 原生执行并按需裁剪字段，省时间也省 Token；确需浏览器做动态读取或本地 UI 验收时按任务独立管理生命周期，用完自动关闭标签页。
 - **网站改版不卡死日常思路**：日常查资料碰到平台改版失效（排除登录、风控、断连），允许先切 `ego-lite` 兜底 1 次把结果交给你，顺带标出失效动作；只有明确要修适配器时才进入最多 3 轮维护修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。登录、验证码和风控一律交接人工（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
-- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 370 项离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
+- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 378 项 Python + 91 项 Node 离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
 
 > 浏览器选路规则：本地 UI 开发与验收优先使用当前桌面客户端内置浏览器面板，无可用面板或能力不足时用 `ego-lite`；其他确需浏览器的任务统一按 [浏览器选路「操作前选路」](references/浏览器选路.md#操作前选路) 核实后走 `ego-lite`，不可用时报告阻塞，不切 Chrome 或其他浏览器。完整能力见 [Agent Reach 融合](references/Agent-Reach融合.md) 与 [OpenCLI 融合](references/OpenCLI融合.md)，选路见 [任务选路](references/任务选路.md)。
 
@@ -87,7 +87,11 @@ MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通�
 
 ## 架构概览
 
-下图是任务级选路关系，并不表示四种执行路径会被同时调用。Agent Reach 的完整能力已成为 lookup 的基础，主 Agent 只从 lookup 进入；按需加载平台知识和工具接口，不将上游注册为第二个总路由。
+下图从系统工程视角展示 `lookup` 四层解耦架构（多客户端接入 → 策略选路与 `quota_guard.py` 防扣费治理 → 四大执行底座 → 运维、账本与回归测试）；下方 Mermaid 流程图补充任务级执行与失败恢复路径。
+
+![lookup 系统全景分层架构](assets/lookup-system-architecture.png)
+
+下方的任务级选路关系并不表示四种执行路径会被同时调用。Agent Reach 的完整能力已成为 lookup 的基础，主 Agent 只从 lookup 进入；按需加载平台知识和工具接口，不将上游注册为第二个总路由。
 
 ```mermaid
 flowchart TB
