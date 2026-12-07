@@ -59,6 +59,20 @@ class Context7MockHandler(BaseHTTPRequestHandler):
             self.wfile.write(b'{"error":"rate_limited"}')
             return
 
+        if query == "trigger-empty-json":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"codeSnippets":[],"infoSnippets":[]}')
+            return
+
+        if query == "trigger-redirect-other-origin":
+            target = params.get("library", ["http://127.0.0.1"])[0]
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+            return
+
         if query == "trigger-large":
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -268,6 +282,46 @@ class Context7ScriptTests(unittest.TestCase):
             "--no-key",
         )
         self.assertEqual(r2.returncode, 2)
+        r3 = self.run_cli("test", "--timeout", "nan", "--no-key")
+        self.assertEqual(r3.returncode, 2)
+
+    def test_empty_json_returns_empty_status(self):
+        result = self.run_cli("trigger-empty-json", "--format", "json", "--no-key")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        meta = self.parse_meta(result)
+        self.assertEqual(meta["status"], "empty")
+
+    def test_cross_origin_redirect_strips_authorization_header(self):
+        import http.server
+        received = {}
+
+        class TargetHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                received["auth"] = self.headers.get("Authorization")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"Source: /target/lib\n\nRedirected content.\n")
+
+            def log_message(self, fmt, *args):
+                return
+
+        target_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+        target_port = target_server.server_address[1]
+        target_thread = threading.Thread(target=target_server.serve_forever, daemon=True)
+        target_thread.start()
+        try:
+            result = self.run_cli(
+                "trigger-redirect-other-origin",
+                "--library", f"http://127.0.0.1:{target_port}/api/v3/search",
+                extra_env={"CONTEXT7_API_KEY": "ctx7sk-secret-must-not-leak"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIsNone(received.get("auth"))
+        finally:
+            target_server.shutdown()
+            target_server.server_close()
 
 
 if __name__ == "__main__":

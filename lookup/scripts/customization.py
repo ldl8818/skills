@@ -39,7 +39,7 @@ def files(root):
             if path.is_file():
                 result[relative.as_posix()] = {
                     'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                    'mode': path.stat().st_mode & 0o777,
+                    'mode': 0o755 if (path.stat().st_mode & 0o111) else 0o644,
                 }
     return result
 

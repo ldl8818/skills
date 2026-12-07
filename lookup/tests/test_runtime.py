@@ -18,7 +18,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 REAL_NODE = shutil.which('node')
 BASE_ENV = {key: value for key, value in os.environ.items()
-            if not key.startswith(('OPENCLI_', 'LOOKUP_OPENCLI_', 'FAKE_'))}
+            if not key.startswith(('OPENCLI_', 'LOOKUP_OPENCLI_', 'FAKE_'))
+            and key not in ('AGY_REAL_HOME', 'LOOKUP_CONFIG_DIR')}
 
 
 def write(path, content, executable=False):
@@ -257,6 +258,45 @@ class RunnerTests(Fixture):
         code,out,_=self.run_cmd([REAL_NODE,str(link/'scripts/opencli-profile.mjs')])
         self.assertEqual(code,0)
         self.assertEqual(json.loads(out)['profile'],'fixture-context')
+
+    def test_isolated_profile_falls_back_to_agy_real_home_only_when_local_missing(self):
+        iso = self.base / 'isolated-home'
+        (iso / '.config').mkdir(parents=True)
+        # Without AGY_REAL_HOME, missing local binding still fails closed.
+        code, _, err = self.run_cmd(
+            [REAL_NODE, str(ROOT / 'scripts/opencli-profile.mjs')],
+            HOME=str(iso), XDG_CONFIG_HOME=str(iso / '.config'),
+        )
+        self.assertEqual(code, 78)
+        self.assertIn('OPENCLI_PROFILE_REJECTED', err)
+
+        # With AGY_REAL_HOME pointing to real home, binding resolves and opencli-run dispatches.
+        code, out, _ = self.run_cmd(
+            [REAL_NODE, str(ROOT / 'scripts/opencli-profile.mjs')],
+            HOME=str(iso), XDG_CONFIG_HOME=str(iso / '.config'), AGY_REAL_HOME=str(self.home),
+        )
+        self.assertEqual(code, 0)
+        resolved = json.loads(out)
+        self.assertEqual(resolved['profile'], 'fixture-context')
+        self.assertEqual(Path(resolved['effective_home']).resolve(), self.home.resolve())
+
+        code, _, _ = self.run_cmd(
+            self.command + ['example', 'read'],
+            HOME=str(iso), XDG_CONFIG_HOME=str(iso / '.config'), AGY_REAL_HOME=str(self.home),
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue((self.base / 'dispatch').exists())
+
+        # Corrupt local binding must NEVER silently fall back to AGY_REAL_HOME.
+        bad_local = iso / '.config/lookup/opencli-binding.json'
+        bad_local.parent.mkdir(parents=True, exist_ok=True)
+        bad_local.write_text('{broken-json')
+        code, _, err = self.run_cmd(
+            [REAL_NODE, str(ROOT / 'scripts/opencli-profile.mjs')],
+            HOME=str(iso), XDG_CONFIG_HOME=str(iso / '.config'), AGY_REAL_HOME=str(self.home),
+        )
+        self.assertEqual(code, 78)
+        self.assertIn(str(bad_local), err)
 
     def test_conflicting_profile_and_transport_fail_before_dispatch(self):
         cases=[(['--profile','chrome'],{}),(['--profile=chrome','--profile=ego-lite'],{}),
@@ -694,6 +734,26 @@ else if(args.includes('--help')) {
             code, out, _ = self.run_cmd(self.command, timeout=4)
         self.assertEqual(code, 2)
         self.assertIn('已有 selftest 在跑', out)
+
+    def test_managed_runner_passes_without_global_opencli_and_guard_err_log_fails(self):
+        (self.bin / 'opencli').unlink()
+        code, out, _ = self.run_cmd(self.command, timeout=12)
+        self.assertEqual(code, 0, out[-1800:])
+        self.assertIn('opencli（已通过托管入口就绪）', out)
+        self.assertIn('example/search 只读参数、策略取值与字段合约通过', out)
+
+        # Extra positional args must exit 2 instead of silently ignoring $2.
+        bad_code, _, _ = self.run_cmd(self.command + ['--auth', '--search'], timeout=5)
+        self.assertEqual(bad_code, 2)
+
+        # Non-empty entry-guard.err.log must fail selftest.
+        state_home = Path(self.env.get('XDG_STATE_HOME') or (self.home / '.local/state'))
+        err_log = state_home / 'lookup/entry-guard.err.log'
+        err_log.parent.mkdir(parents=True, exist_ok=True)
+        err_log.write_text('launchd bootstrap error\n', encoding='utf-8')
+        code2, out2, _ = self.run_cmd(self.command, timeout=12)
+        self.assertEqual(code2, 1, out2[-1800:])
+        self.assertIn('入口守卫 stderr 日志非空', out2)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

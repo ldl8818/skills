@@ -16,7 +16,7 @@
 2. 将目标拆成所需动作（搜索、正文、评论、字幕、图片／文件保存），优先发现适用 OpenCLI 动作，保留 yt-dlp 等更合适的专用 CLI；按下表及 [完整渠道](Agent-Reach融合.md#完整渠道) 从当前注册表和帮助核对动作、参数、授权与输出。不因浏览器已可用而跳过，也不要求先穷举全部工具。
 3. 对选中的动作按 [登录准备与恢复](opencli-windows.md#登录准备与恢复) 判断登录依赖；已知未满足时先告知并准备原绑定环境的人工入口，恢复后回到原 CLI。依赖满足或没有明确阻断时执行一次最小有效业务请求，并按目标验收实际内容或文件。正常读取不预跑全环境体检；探针不能替代业务请求。一次 `not_ready`、缺字段或历史失败不能证明当前动作不可用；明确连接失败、账号挑战、权限拒绝与执行结果未知时，按 [失败作用域](failure-domains.md) 停止相应操作并核对恢复条件，不盲发业务请求。
 4. 保留 exit code、stdout、stderr；按任务裁字段。download/export 即便标为 read 仍可能落盘，仅保存任务所需素材并限定输出目录。临时素材使用本任务独立目录，结束时只清理本任务不再需要的文件；长期归档按用户保存要求执行。
-5. 适配器确认因站点改版失效或动作缺口影响交付时，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 处理：日常查询模式允许在确认非登录／风控／断连阻断后直接切 `ego-lite` 兜底先交付结果，并提示用户是否另起维护修复；维护修复模式才执行最多3轮本地修复。换路记录原动作、实际失败、作用域及替代路径能解决的缺口。`providers.json` 只保留必要合约与证据边界，不复制完整注册表，也不自动执行降级。
+5. 适配器确认因站点改版失效或动作缺口影响交付时，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 处理：日常查询模式允许在确认非登录／风控／断连阻断后单会话切 `ego-lite` 兜底1次先交付结果，并在回复末尾用陈述句注明失效的 `site+action` 及维护修复入口，不以问句邀聊；维护修复模式才执行最多3轮本地修复。换路记录原动作、实际失败、作用域及替代路径能解决的缺口。`providers.json` 只保留必要合约与证据边界，不复制完整注册表，也不自动执行降级。
 
 ## 平台速查
 
@@ -26,8 +26,8 @@
 | YouTube | yt-dlp 搜索、人工／自动字幕；按需 OpenCLI transcript、已配置 ASR | 字幕参考 [youtube-subtitles.md](youtube-subtitles.md)；元数据、字幕、口播和画面分别标记 |
 | 小红书 | OpenCLI `xiaohongshu/search / note / comments / download` | 保留搜索结果中的完整可访问 URL、`xsec_token`／`xsec_source`；不能删参数后用裸 ID 盲读；search 失败不禁用 note／download |
 | B站 | bili-cli 搜索／详情；OpenCLI 搜索／字幕；按需音频转写 | 搜索、字幕、音频是不同动作；实际结果缺时间时不能证明最新 |
-| 公众号 | 专用工具或 OpenCLI `weixin/search` 发现；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
-| Douyin | OpenCLI `douyin/search / detail`；有需要再发现 `user-videos` 等动作 | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；缺少发布时间不证明最近；不可见互动数保持未知 |
+| 公众号 | 搜索优先元宝 WSA（`web-search.py yuanbao`），免费次数用完切 OpenCLI `weixin/search`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
+| Douyin | OpenCLI `douyin/search / detail`；有需要再发现 `user-videos` 等动作 | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；下载落盘与多模态逐字稿交 `video-downloader`；缺少发布时间不证明最近；不可见互动数保持未知 |
 
 具体参数从当前命令帮助读取；必要合约由台账与 selftest 核对，不在本文重复保存平台命令清单。
 

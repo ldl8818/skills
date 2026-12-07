@@ -994,11 +994,24 @@ def agent_reach_probe(binary):
     return result
 
 
+def _client_skill_dirs():
+    script = Path(__file__).with_name('entrypoints.py')
+    if script.is_file():
+        spec = importlib.util.spec_from_file_location('lookup_entry_clients', script)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            clients = getattr(mod, 'CLIENTS', None)
+            if clients:
+                return tuple(f'{client}/skills' for client in clients)
+    return ('.agents/skills', '.codex/skills', '.claude/skills', '.gemini/skills',
+            '.grok/skills', '.workbuddy-ai/skills', '.gemini/config/skills',
+            '.gemini/antigravity/skills', '.gemini/antigravity-cli/skills')
+
+
 def external_skill_roots(dependency):
     roots = set()
-    for directory in ('.agents/skills', '.codex/skills', '.claude/skills', '.gemini/skills',
-                      '.grok/skills', '.workbuddy-ai/skills', '.gemini/config/skills',
-                      '.gemini/antigravity/skills', '.gemini/antigravity-cli/skills'):
+    for directory in _client_skill_dirs():
         path = Path.home() / directory / dependency
         if path.exists():
             roots.add(path.resolve())

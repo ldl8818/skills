@@ -2,15 +2,17 @@
 
 用于全网搜索、AI 资讯、已知网页、本机历史和站点经验。平台内搜索读 [platform-routing.md](platform-routing.md)。
 
+**按需跳转**：[选择入口](#选择入口) · [成本分层与免费顺序](#成本分层与免费顺序) · [统一API Key直连](#统一-api-key-直连入口推荐) · [账号入口](#账号入口接入与验证) · [Tavily](#tavily-官方-mcp) · [Exa](#exa-免-key-入口) · [豆包](#豆包可选入口) · [Context7](#context7-库文档入口可选) · [读取已知网页](#读取已知网页) · [本机历史](#本机历史与站点经验)
+
 ## 选择入口
 
 | 目标 | 路径 |
 |---|---|
 | 已指定服务、产品文档、代码仓库 | 专用官方资料／已连接服务／对应 Skill；对版本敏感信息核对当前来源 |
 | 第三方库／框架 API 与版本示例 | 已装依赖先查本地源码与类型定义；需查新版框架／SDK 文档时用 `scripts/context7.py`，不足再回官方站或 Exa |
-| 国内内容为主 | 豆包 → Tavily → Exa；按主题与目标来源判断，不以查询语言单独判断 |
-| 其他普通全网搜索 | Exa → Tavily → 豆包；各路径仅选已接入且费用边界满足的服务，均不可用时用宿主搜索 |
-| 国内实时话题 | 优先豆包，并核对实际发布时间；按需使用其时效参数 |
+| 国内内容为主 | AnySearch（免费高频）→ 腾讯元宝（WSA，微信／腾讯生态优先；免费次数用完时公众号检索切 OpenCLI `weixin/search`）→ 豆包 → Tavily → Exa；按主题与目标来源判断，不以查询语言单独判断 |
+| 其他普通全网搜索 | Exa → Tavily → AnySearch → 腾讯元宝 → 豆包；各路径仅选已接入且费用边界满足的服务，均不可用时用宿主搜索 |
+| 国内实时话题 | 优先 AnySearch 或腾讯元宝（`--freshness d7`），补充可用豆包；核对实际发布时间 |
 | 英文、全球、技术出处 | 已有 Exa 或宿主搜索，回到必要的第一手资料 |
 | AI 圈动态 | aihot 等聚合源发现候选，再核对相关原始出处 |
 | 已知静态网页 | 随包 `scripts/fetch.sh` 本地提取 |
@@ -39,32 +41,48 @@
 
 ### 成本分层与免费顺序
 
-所有外部检索与平台通道统一按3层成本控制路由：
+成本分层（`T0` 零费用本地／直连 → `T1` 已配置免费／有限免费额度 → `T2` 付费预留）与主选路顺序统一见 `SKILL.md`「一屏通道速查」与 `providers.json`；本节补充账号核验与配额切换边界。
 
-- **`T0`（零费用本地／直连）**：OpenCLI 站点动作、`yt-dlp`、`bili-cli`、`scripts/fetch.sh`、`ego-lite` 浏览器。
-- **`T1`（已配置免费／有限免费额度）**：用户已在本机配置的豆包搜索（`huashu-doubao-search`）、Tavily（`tavily-account`／免 Key `tavily`）、Exa（`exa-account`／免 Key `exa`）及宿主自带搜索。
-- **`T2`（付费 Skill／付费 MCP，预留）**：默认关闭；仅在 `T0`/`T1` 明确受限或用户显式指定，且费用边界获确认后启用。
+所有 `T1` 通道统一遵循「**本机 `search.env` 显式配置 API Key 优先 → `mcporter` 已授权 OAuth 账号 → 官方免 Key 入口 → 宿主搜索**」的接入层次：
 
-每项 `T1` 搜索服务优先使用已授权且**已完成一次性免费硬限额核验**的本机账号入口（宿主连接器，或 `exa-account`／`tavily-account` 别名）。账号免费余额与超额停用／硬限额无需每次查询重复登录网页控制台核对，而是在首次确认后登记到本机 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search-accounts.json`（记录 `free_tier_verified`、`overage_policy` 与 `verified_at`）：
+- **主动配置即授权**：用户在 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env`（`600` 权限，不入仓库）中显式填入 API Key 的通道（`anysearch`、`yuanbao`、`doubao`、`exa`、`tavily`、`context7`）或已显式完成 OAuth 登录的 `exa-account`／`tavily-account`，均视为已授权 `T1` 通道，可直接按顺序调用，不因缺少额外账本文件而静默降级或阻断；
+- **可选额度备注账本**：如需本机留存各账号免费额度与超额停用核验记录，可按需建 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search-accounts.json`（不含密钥，可用 `python3 scripts/search-check.py --accounts` 离线校验格式，例如 `{"version": 1, "accounts": {"doubao": {"free_tier_verified": true, "overage_policy": "hard_stop", "verified_at": "2026-12-07"}}}`）；
+- **缺 Key 与 401 回退**：`web-search.py` 缺 Key（`KEY_NOT_CONFIGURED`）时，Exa／Tavily 回退到 `mcporter` 的 OAuth 或无认证免 Key 入口，AnySearch 自动走匿名免 Key；明确收到月额度耗尽（`QUOTA_EXCEEDED` / HTTP 402）或权限阻断回执时跳过该服务、切向下一免费服务，不在同一服务内改匿名绕过限制。其中**腾讯元宝（WSA）免费次数用完时，公众号与 OpenCLI 已覆盖平台的检索直接切换至对应 OpenCLI 通道（如 `opencli-run.mjs weixin search`，`T0` 零费用），其余国内全网检索再切下一免费搜索引擎**。
 
-- 已有本机核验记录的账号入口视为已核准 `T1` 免费通道，可直接按顺序使用；
-- 账号入口缺失、尚未登记本机硬限额核验记录、或返回 HTTP 401／未授权时，直接回退到对应无认证免 Key 入口 `exa`／`tavily`（豆包无免 Key 入口，未核验时提示用户一次性确认超额边界后再启用）；
-- 明确收到月额度耗尽或计费阻断回执时跳过该服务、切向下一免费服务，不在同一服务内改匿名入口绕过权限拒绝或账号挑战。
-
-没有指定搜索服务或专用来源时，主要涉及国内新闻、政策、平台、企业或其他国内来源的查询，优先按豆包 → Tavily → Exa 选择；其他普通全网搜索按 Exa → Tavily → 豆包选择。按主题与目标来源判断，中文查询国外产品仍走其他普通搜索路径，英文查询国内政策仍优先豆包。优先复用已取得的足够证据，不为了用完额度重复搜索。宿主搜索作为独立后备，用户指定来源与浏览器的要求仍优先。
+没有指定搜索服务或专用来源时，主要涉及国内新闻、政策、平台、企业或其他国内来源的查询，优先按 **AnySearch → 腾讯元宝（WSA）→ 豆包 → Tavily → Exa** 选择（涉及微信公众号／腾讯生态垂直信源时优先腾讯元宝 WSA，元宝免费次数耗尽后切 OpenCLI `weixin/search`）；其他普通全网搜索按 **Exa → Tavily → AnySearch → 腾讯元宝 → 豆包** 选择。按主题与目标来源判断，中文查询国外产品仍走其他普通搜索路径，英文查询国内政策仍优先国内序列。优先复用已取得的足够证据，不为了用完额度重复搜索。宿主搜索作为独立后备，用户指定来源与浏览器的要求仍优先。
 
 - 收到明确月额度耗尽回执时，本会话后续查询跳过该服务，改用下一项；按服务实际重置时间或新的余额证据恢复，不猜月初按哪个时区重置。跨会话只有可核对的余额／额度记录才沿用耗尽判断。
 - 临时限流按服务提供的重试时间暂停该服务，当前任务可继续下一项；不得把429一律写成月额度耗尽。网络错误按有界恢复处理，无匹配和结果不足按内容缺口换路，不修改余额判断。
 - 每项服务在一次切换中至多尝试一次，不在多个服务间循环；权限拒绝、账号挑战或用户接管时停止相关操作，不以换服务绕过限制。超时保留结果未知，不重发同一请求来猜是否扣额。
 - 不自动开通后付费、充值、绑定支付方式或启用高成本研究动作（如 Tavily `advanced`／`crawl`／`research` 或豆包额外模型加工）。本地成功次数不能代表账户剩余额度，其他客户端和不同动作也会消耗额度。
 
-以下是2026-10-22核对的官方公开方案，不代表账户实际余额，后续按当前官方页面及控制台回执更新：
+以下是公开免费口径参考（2026-10 至 2026-12 核对），不代表账户实际余额，后续按当前官方页面及控制台回执更新：
 
 | 服务 | 免费口径 | 默认成本控制 |
 |---|---|---|
+| [腾讯元宝（WSA）](https://cloud.tencent.com/document/product/1806/121798) | 免费额度 2,000 次（超额默认转按量后付费日结：通用版4元/千次、旗舰版26元/千次，欠费24小时才停服） | `web-search.py` 调用前强制实时查 `GetFreeQuota`（0消耗），剩余 `<=15`（`YUANBAO_FREE_QUOTA_RESERVE`）或查询失败即 Fail-Closed 硬停并切 OpenCLI `weixin/search`；支持 `YUANBAO_DISABLE=1` 一键禁用 |
+| [AnySearch](https://www.anysearch.com/) | Free 账户每天 1,000 次（10 QPS）；Developer 认证免费账户每天 2,000 次（20 QPS，每日重置）；免 Key 匿名另按出口 IP 限流 | 优先 `ANYSEARCH_API_KEY`，无 Key 可匿名回退；401 不静默回退 |
 | [Tavily](https://docs.tavily.com/documentation/api-credits) | 账户每月1000 credits；basic 一次1 credit、advanced 一次2 credits；免 Key 另有服务端限流 | 普通搜索显式使用 basic，不自动启用 advanced／crawl／research |
-| [Exa](https://exa.ai/pricing) | 当前账户每月10美元 credits，按接口及结果计价；官方免 Key MCP 有独立限流 | 免 Key 不加认证；不能按每月1000次或按账户美元余额推断免 Key 配额 |
-| [豆包](https://docs.volcengine.com/docs/Networkedsearch/Networkedsearch-2?lang=zh) | 每个火山账号每月500次，Global／Custom 共用 | 搜索专用 Key，确认超额边界；不启用额外模型加工 |
+| [Exa](https://exa.ai/pricing) | 当前账户每月10美元 credits，按接口及结果计价；官方免 Key MCP 有独立限流 | 免 Key 不加认证；API Key 直连默认 `type=auto` + `contents.highlights` |
+| [豆包](https://docs.volcengine.com/docs/networked-search/networked-search?lang=zh) | 每个火山账号每月500次，Global／Custom 共用 | 搜索专用 Key，确认超额边界；不启用额外模型加工 |
+
+### 统一 API Key 直连入口（推荐）
+
+为避免 OAuth 闲置过期及桌面端不继承 Shell 环境变量，推荐通过零依赖标准库脚本 `scripts/web-search.py` 统一读取本机 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env`（`600` 权限，不进 Git 仓库）直连各家官方 REST API。首次配置可直接复制随仓模板 [`.env.example`](../.env.example)：`mkdir -p ~/.config/lookup && cp .env.example ~/.config/lookup/search.env && chmod 600 ~/.config/lookup/search.env`。脚本按需单键读取、绝不把其他密钥注入第三方进程。
+
+```bash
+python3 scripts/web-search.py status                                          # 离线检查哪些 Key 已配置（绝不回显密钥）
+python3 scripts/web-search.py anysearch "<搜索词>" --limit 5                  # 有 Key 走账号，无 Key 自动匿名
+python3 scripts/web-search.py yuanbao "<国内搜索词>" --limit 5 [--freshness d7]
+python3 scripts/web-search.py yuanbao-quota                                   # 实时查询元宝剩余免费次数（0 消耗）
+python3 scripts/web-search.py doubao "<国内搜索词>" --limit 5 [--version global|custom]
+python3 scripts/web-search.py exa "<海外/技术搜索词>" --limit 5 [--days 7]
+python3 scripts/web-search.py tavily "<搜索词>" --limit 5 [--time-range week]
+```
+
+- 密钥查找顺序：当前进程环境变量 → `--env-file` → `${LOOKUP_CONFIG_DIR}/search.env` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env` → 隔离 Profile 客户端的 `$AGY_REAL_HOME/.config/lookup/search.env` 只读回退。
+- `exa` 与 `tavily` 缺 Key 时返回 `KEY_NOT_CONFIGURED`（exit 1），此时再回退下方 `mcporter` OAuth 或免 Key 入口；`anysearch` 缺 Key 时自动走匿名模式，明确 401／403 不回退匿名。
+- `yuanbao` 使用纯标准库 TC3-HMAC-SHA256 签名调用 `wsa.tencentcloudapi.com`（`SearchPro` / `2025-05-08`），每次搜索前强制调用只读 `GetFreeQuota` 实时核对免费余量，剩余 `<=15`（可通过 `YUANBAO_FREE_QUOTA_RESERVE` 调整）或配额接口异常时默认 Fail-Closed 拒绝发起 `SearchPro` 以彻底避免转入按量后付费，并支持 `YUANBAO_DISABLE=1` 一键禁用。
 
 ### 账号入口接入与验证
 
@@ -92,7 +110,7 @@ mcporter call tavily-account.tavily_search --args '{"query":"Model Context Proto
 
 这里的 `--no-oauth` 禁止自动发起新登录，仍复用已有 OAuth 凭据，不表示免 Key。核对相关正文、原始 URL 与错误回执；Exa 可返回 `_meta.ai.exa/usage.costDollars`，Tavily 可返回 `auth_mode: keyed`。这些字段与经过验证的账号入口共同证明请求归属，不证明余额，也不能单独区分扣的是免费赠额还是预付余额。需要确认实际剩余额度时读对应控制台，不从成功次数推算。
 
-同一服务只选一条账号路径，不为了比较宿主连接器与 CLI 重复发相同查询。仅配置完成或工具列表正常不算真实搜索通过；`selftest.sh --search` 仍只验证原免 Key Exa 别名，不能代替这里的账号验收。普通检索不调用 `agent_run`、crawl 或 research，不自动切换其他账号补额度。
+同一服务只选一条账号路径，不为了比较宿主连接器与 CLI 重复发相同查询。仅配置完成或工具列表正常不算真实搜索通过；`selftest.sh --search` 仍只验证原免 Key Exa 别名，不能代替这里的账号验收。OAuth 账号接入验通后即可直接优先使用（无需额外手建 `search-accounts.json`）；普通检索不调用 `agent_run`、crawl 或 research，不自动切换其他账号补额度。
 
 ### Tavily 官方 MCP
 
@@ -157,7 +175,9 @@ Exa 可在 CLI 退出0且未设置 `isError` 时，用 `_meta` 中的 `ai.exa/ra
 
 ### 豆包可选入口
 
-当前参考路径是 [huashu-doubao-search](https://github.com/alchaincyf/huashu-doubao-search)，需要搜索专用 `DOUBAO_SEARCH_API_KEY`，不能用普通模型 Key 代替。先只读核对当前进程和已授权的搜索／Agent 配置是否已有该 Key；只报告存在与来源，不回显值、不扩大为全盘凭据扫描。
+**推荐直接通过上文 `python3 scripts/web-search.py doubao "<词>" [--version global|custom]` 调用**，从统一 `~/.config/lookup/search.env` 单键读取 `DOUBAO_SEARCH_API_KEY`，无需额外运行 Node MCP。
+
+如需使用第三方 MCP 封装，备选参考路径是 [huashu-doubao-search](https://github.com/alchaincyf/huashu-doubao-search)，同样使用搜索专用 `DOUBAO_SEARCH_API_KEY`（不能用普通模型 Key 代替）。先只读核对当前进程和已授权的搜索／Agent 配置是否已有该 Key；只报告存在与来源，不回显值、不扩大为全盘凭据扫描。
 
 没有 Key 时保持未配置。需要接入的使用者先到 [豆包搜索控制台](https://console.volcengine.com/search-infinity/web-search-exp) 确认已有服务、免费额度与超额行为；涉及付费开通或后付费授权时停止，不由普通检索代办。[官方文档](https://docs.volcengine.com/docs/Networkedsearch/Networkedsearch-2?lang=zh) 当前说明每个火山账号每月500次，Global／Custom 共用；不等于账户当前还有500次，也不与其他联网插件额度混用。
 
@@ -191,7 +211,7 @@ python3 scripts/context7.py "How to cache a server function" \
   --library Next.js --version 15.4.0 --format json
 ```
 
-- **凭据与免费边界**：脚本按「当前进程 `CONTEXT7_API_KEY` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/context7.env`（`600` 权限，不进仓库）→ 匿名模式」自动选择认证方式，绝不回显密钥。`--version` 需传数字版本号（如 `15.4.0`），非数字标签（如 `r186`）会被接口拒绝并返回 `INVALID_REQUEST`。据2026-11-24核对的 [Plans & Pricing](https://context7.com/docs/plans-pricing)，Free 账户每月包含 1,000 次免费调用，用尽后停用不自动扣费且每日提供 20 次 bonus。
+- **凭据与免费边界**：脚本按「当前进程 `CONTEXT7_API_KEY` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env`（兼容独立 `context7.env`，均为 `600` 权限、不进仓库）→ 匿名模式」自动选择认证方式，绝不回显密钥。`--version` 需传数字版本号（如 `15.4.0`），非数字标签（如 `r186`）会被接口拒绝并返回 `INVALID_REQUEST`。据2026-11-24核对的 [Plans & Pricing](https://context7.com/docs/plans-pricing)，Free 账户每月包含 1,000 次免费调用，用尽后停用不自动扣费且每日提供 20 次 bonus。
 - **状态核验与隐私边界**：stderr 输出单行 `provider: lookup/context7` JSON 状态，包含 `auth_mode`、`quota_tier`、`ratelimit_remaining`、`search_version` 与命中 `sources`。若 `search_version` 为 `unverified`，表示索引未精确覆盖所请求的标签版本，不能将其当成精确版本证据；同时核对 `sources`，优先采用官方仓库或官方文档站，不盲信第三方二手摘要。按 [Data Privacy](https://context7.com/docs/security/data-privacy)，非 Enterprise 账号查询可能被匿名保存用于检索评测，因此 `query` 只放脱敏后的通用技术问题，不夹带业务数据、私有库名或凭据。
 - **失败处理**：`404` 返回 `status: "empty"`（exit 0）；超长输出按 `--max-output-chars` 截断返回 `status: "partial"`（exit 3）；`401`/`403` 返回 `AUTH_ERROR`（exit 1）且不静默回退匿名；`429` 或网络失败返回 exit 1，按内容缺口退回本地源码、官方文档 `fetch.sh` 或 Exa／Tavily。
 

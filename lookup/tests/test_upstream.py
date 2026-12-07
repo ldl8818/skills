@@ -52,6 +52,7 @@ class UpdateTests(unittest.TestCase):
         (self.skill/'references').mkdir(parents=True)
         (self.skill/'references/providers.json').write_text(json.dumps(CONTRACT))
         self.env = patch.dict(os.environ, HOME=str(self.base/'home'),
+                              XDG_CONFIG_HOME=str(self.base/'home/.config'),
                               XDG_STATE_HOME=str(self.base/'state'),
                               PATH=str(self.bin)+os.pathsep+os.environ['PATH'], CI='1')
         self.env.start()

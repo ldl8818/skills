@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 from urllib.parse import urlsplit
 from typing import Any
@@ -91,24 +92,40 @@ def read_x_post(url: str) -> dict[str, Any]:
         return failure("NODE_UNAVAILABLE", target)
     env["LOOKUP_OPENCLI_TIMEOUT_MS"] = "40000"
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             [node, str(Path(__file__).resolve().with_name("opencli-run.mjs")),
              "twitter", "thread", target, "--limit", "1", "--window", "background", "-f", "json"],
-            env=env, capture_output=True, timeout=50, check=False,
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        return failure("OUTCOME_UNKNOWN", target)
+        try:
+            stdout, stderr = proc.communicate(timeout=50)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.communicate()
+            return failure("OUTCOME_UNKNOWN", target)
+        returncode = proc.returncode
     except OSError:
         return failure("EXECUTION_FAILED", target)
-    if result.returncode != 0:
-        for code in ("OUTCOME_UNKNOWN", "SECURITY_BLOCK", "AUTH_REQUIRED", "BROWSER_CONNECT"):
-            if code.encode() in result.stderr:
+    if returncode != 0:
+        combined = stdout[:5000] + b"\n" + stderr[:5000]
+        for code in ("OUTCOME_UNKNOWN", "SECURITY_BLOCK", "AUTH_REQUIRED", "BROWSER_CONNECT", "RATE_LIMITED", "RATE_LIMIT"):
+            if code.encode() in combined:
                 return failure(code, target)
         return failure("OPENCLI_FAILED", target)
-    if len(result.stdout) > 2 * 1024 * 1024:
+    if len(stdout) > 2 * 1024 * 1024:
         return failure("OUTPUT_TOO_LARGE", target)
     try:
-        return normalize(json.loads(result.stdout), target)
+        return normalize(json.loads(stdout), target)
     except (ValueError, UnicodeError):
         return failure("INVALID_RESPONSE", target)
 

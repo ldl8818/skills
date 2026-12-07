@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -20,6 +21,8 @@ INTERNAL = ('agent-reach', 'opencli', 'opencli-browser', 'opencli-usage',
 # Stable Homebrew link: a resolved Cellar path breaks after `brew upgrade`.
 GUARD_PYTHON = Path('/opt/homebrew/bin/python3')
 GUARD_SWEEP_SECONDS = 3600
+GUARD_LABEL = 'com.lookup.entry-guard'
+LEGACY_GUARD_LABEL = 'com.lookup.技能入口守卫'
 
 
 class EntryError(RuntimeError):
@@ -38,7 +41,7 @@ def internal_entry(root, name):
     # OpenCLI guide, including locally customized copies that retain its origin.
     if name == 'smart-search':
         guide = entry / 'SKILL.md'
-        return guide.is_file() and 'opencli' in guide.read_text().lower()
+        return guide.is_file() and 'opencli' in guide.read_text(encoding='utf-8').lower()
     return True
 
 
@@ -110,7 +113,7 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
     receipt_path = storage / 'entries.json'
     if receipt_path.is_symlink():
         raise EntryError('execution_receipt_symlink')
-    receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {'schema_version': 1, 'entries': []}
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8')) if receipt_path.is_file() else {'schema_version': 1, 'entries': []}
     if (not isinstance(receipt, dict) or receipt.get('schema_version') != 1
             or not isinstance(receipt.get('entries'), list)
             or any(not isinstance(record, dict) or not isinstance(record.get('preserved'), str)
@@ -131,15 +134,19 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
                 relocating_dirs.append(entry.resolve())
     moves = []
     dedups = []
+    dangling_links = []
     for row in rows:
         for name in row['competing']:
             entry = Path(row['root']) / name
+            if entry.is_symlink() and not entry.exists():
+                dangling_links.append({'original': str(entry), 'original_link': os.readlink(entry)})
+                continue
             if not entry.is_symlink() and not entry.is_dir():
                 raise EntryError('unsupported_skill_entry_no_changes')
             guide = entry / 'SKILL.md'
             if not guide.is_file():
                 raise EntryError('unidentified_skill_entry_no_changes')
-            header = guide.read_text().split('---', 2)
+            header = guide.read_text(encoding='utf-8').split('---', 2)
             declared = re.search(r'^name:\s*[\"\']?([a-z0-9-]+)[\"\']?\s*$', header[1], re.M) if len(header) == 3 else None
             if not declared or declared.group(1) != name:
                 raise EntryError('skill_identity_mismatch_no_changes')
@@ -176,9 +183,13 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
     storage.chmod(0o700)
     migrated = []
     deduplicated = []
+    dangling_removed = []
     created = []
     pruned = 0
     try:
+        for record in dangling_links:
+            Path(record['original']).unlink()
+            dangling_removed.append(record)
         for record in dedups:
             Path(record['original']).unlink()
             deduplicated.append(record)
@@ -216,9 +227,9 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
                     entry.parent.mkdir(parents=True, exist_ok=True)
                     entry.symlink_to(lookup, target_is_directory=True)
                     created.append(entry)
-        pruned = _prune_dangling(receipt)
+        pruned = _prune_dangling(receipt) + len(dangling_removed)
         receipt['entries'].extend(migrated)
-        with tempfile.NamedTemporaryFile(mode='w', dir=storage, prefix='entries-', delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=storage, prefix='entries-', delete=False) as stream:
             temporary = Path(stream.name)
             stream.write(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
         try:
@@ -237,6 +248,10 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
             else:
                 shutil.move(str(destination), str(entry))
         for record in reversed(deduplicated):
+            entry = Path(record['original'])
+            if not existing(entry):
+                entry.symlink_to(record['original_link'], target_is_directory=True)
+        for record in reversed(dangling_removed):
             entry = Path(record['original'])
             if not existing(entry):
                 entry.symlink_to(record['original_link'], target_is_directory=True)
@@ -278,25 +293,37 @@ def install_guard(home, lookup, *, load=True):
     import plistlib
     import subprocess
     home, lookup = home.resolve(), lookup.resolve()
+    if sys.platform != 'darwin' and load:
+        raise EntryError('install_guard_requires_macos')
     if not (lookup / 'SKILL.md').is_file():
         raise EntryError('lookup_source_missing')
     guard_dir = home / '.local/share/lookup/entry-guard'
-    state_dir = home / '.local/state/lookup'
+    xdg_state = os.environ.get('XDG_STATE_HOME', '').strip()
+    if xdg_state and home == Path.home().resolve():
+        state_dir = Path(xdg_state) / 'lookup'
+    else:
+        state_dir = home / '.local/state/lookup'
+    for candidate in (guard_dir, state_dir):
+        if candidate.is_symlink():
+            raise EntryError('guard_directory_symlink_rejected')
     guard_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    label = 'com.lookup.技能入口守卫'
-    script_path = guard_dir / 'lookup-技能入口守卫'
+    label = GUARD_LABEL
+    script_path = guard_dir / 'lookup-entry-guard'
     plist_src = guard_dir / f'{label}.plist'
+    for candidate in (script_path, plist_src):
+        if candidate.is_symlink():
+            raise EntryError('guard_target_symlink_rejected')
     log_path = state_dir / 'entry-guard.log'
     err_path = state_dir / 'entry-guard.err.log'
     python_bin = GUARD_PYTHON if GUARD_PYTHON.exists() else Path(sys.executable)
     script_body = (
         '#!/bin/zsh\n'
         'set -euo pipefail\n'
-        f'LOOKUP_ROOT={json.dumps(str(lookup))}\n'
-        f'LOG_FILE={json.dumps(str(log_path))}\n'
+        f'LOOKUP_ROOT={shlex.quote(str(lookup))}\n'
+        f'LOG_FILE={shlex.quote(str(log_path))}\n'
         'mkdir -p "$(dirname "$LOG_FILE")"\n'
-        f'out=$({json.dumps(str(python_bin))} -B "$LOOKUP_ROOT/scripts/entrypoints.py" guard --lookup-root "$LOOKUP_ROOT" --quiet 2>&1) || {{\n'
+        f'out=$({shlex.quote(str(python_bin))} -B "$LOOKUP_ROOT/scripts/entrypoints.py" guard --lookup-root "$LOOKUP_ROOT" --quiet 2>&1) || {{\n'
         '  rc=$?\n'
         '  printf \'[%s] ERROR rc=%s %s\\n\' "$(TZ=Asia/Shanghai date \'+%Y-%m-%d %H:%M:%S\')" "$rc" "$out" >> "$LOG_FILE"\n'
         '  exit "$rc"\n'
@@ -320,6 +347,7 @@ def install_guard(home, lookup, *, load=True):
     plist_src.write_bytes(plistlib.dumps(plist_data))
     plist_src.chmod(0o644)
     launch_link = home / 'Library/LaunchAgents' / f'{label}.plist'
+    legacy_link = home / 'Library/LaunchAgents' / f'{LEGACY_GUARD_LABEL}.plist'
     loaded = False
     if sys.platform == 'darwin':
         launch_link.parent.mkdir(parents=True, exist_ok=True)
@@ -328,6 +356,10 @@ def install_guard(home, lookup, *, load=True):
         launch_link.symlink_to(plist_src)
         if load:
             uid = str(os.getuid())
+            subprocess.run(['launchctl', 'bootout', f'gui/{uid}/{LEGACY_GUARD_LABEL}'],
+                           capture_output=True, check=False)
+            if legacy_link.is_symlink() or legacy_link.exists():
+                legacy_link.unlink()
             subprocess.run(['launchctl', 'bootout', f'gui/{uid}/{label}'],
                            capture_output=True, check=False)
             res = subprocess.run(['launchctl', 'bootstrap', f'gui/{uid}', str(launch_link)],

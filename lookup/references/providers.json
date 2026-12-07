@@ -27,7 +27,7 @@
     "invocation": "read-current-ego-browser-skill-guide",
     "use_when": [
       "无合适专用来源且本机日常外部网页需要浏览器",
-      "平台抓取按 references/failure-domains.md#适配器修复与浏览器兜底 确认适配器改版失效（日常查询可直接兜底并提示维护；维护模式走3轮修复）",
+      "平台抓取按 references/failure-domains.md#适配器修复与浏览器兜底 确认适配器改版失效（日常查询可单会话兜底1次并用陈述句注明失效动作；维护修复模式走最多3轮修复）",
       "CLI 登录准备确需该接口，且已确认它指向 CLI 原绑定的同一浏览器和 Profile；只辅助人工交接，见 references/opencli-windows.md#登录准备与恢复",
       "用户明确指定ego环境",
       "本地 Web UI 调试没有可用的 Agent 内置浏览器，或其能力不足"
@@ -358,7 +358,7 @@
         {
           "id": "bili-search",
           "type": "cli",
-          "status": "active",
+          "status": "conditional",
           "failure_domain": "direct-http",
           "auth": "none",
           "bin": "bili",
@@ -601,6 +601,51 @@
       "desc": "英文语义搜索",
       "providers": [
         {
+          "id": "web-search-exa",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 EXA_API_KEY；缺 Key 时回退 exa-mcp（OAuth 或免 Key）"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-tavily",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 TAVILY_API_KEY；固定 search_depth=basic；缺 Key 时回退 tavily-mcp"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-anysearch",
+          "type": "cli",
+          "status": "active",
+          "failure_domain": "remote-http",
+          "auth": "optional_api_key",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "有 ANYSEARCH_API_KEY 走账号（免费 1,000~2,000 次/天），无 Key 自动匿名免 Key（按 IP 限流）；401 不静默回退匿名"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
           "id": "exa-mcp",
           "type": "mcp-cli",
           "status": "conditional",
@@ -608,7 +653,7 @@
           "auth": "oauth_or_none",
           "bin": "mcporter",
           "requires": [
-            "优先已授权且已登记本机 search-accounts.json 一次性硬限额核验记录的宿主 Exa 连接器或 exa-account；账号未核验或未授权时回退已核对无认证的官方 exa 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
+            "优先已授权的宿主 Exa 连接器或 exa-account；账号未授权或401时回退已核对无认证的官方 exa 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
           ],
           "_note": "账号和免 Key 额度分别核对，接入与回执验收见 search-routing.md；免 Key 自检不证明账号可用",
           "validator": "task_sufficient_with_provenance",
@@ -623,7 +668,7 @@
           "auth": "oauth_or_keyless_header",
           "bin": "mcporter",
           "requires": [
-            "优先已授权且已登记本机 search-accounts.json 一次性硬限额核验记录的 tavily-account；账号未核验或401时回退已核对无认证且带 Keyless Header 的 tavily 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
+            "优先已授权的 tavily-account；账号未授权或401时回退已核对无认证且带 Keyless Header 的 tavily 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
           ],
           "policy_args": [
             {
@@ -635,6 +680,36 @@
           "validator": "task_sufficient_with_provenance",
           "evidence_type": "excerpt",
           "_note": "按 search-routing.md 的免费顺序与切换规则执行；工具名以当前 schema 为准",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-yuanbao-en",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "tc3_api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 TENCENT_WSA_SECRET_ID/KEY（每月 2,000~6,000 次免费）"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-doubao",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 DOUBAO_SEARCH_API_KEY（已显式配置即视为授权）"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
           "cost_tier": "T1"
         },
         {
@@ -657,7 +732,7 @@
           "validator": "task_sufficient_with_provenance",
           "evidence_type": "excerpt",
           "requires": [
-            "已配置搜索专用 Key，并已在本地 search-accounts.json 完成一次性免费额度与超额停用边界核验"
+            "备选 Node MCP 入口；优先使用 web-search-doubao（search.env 直连）"
           ],
           "cost_tier": "T1"
         },
@@ -675,11 +750,86 @@
           "cost_tier": "T1"
         }
       ],
-      "_note": "英文查国内主题仍优先豆包；具体顺序与切换见 search-routing.md。"
+      "_note": "英文查国内主题仍按国内序列（AnySearch → 腾讯元宝 WSA → 豆包）；具体顺序与切换见 search-routing.md。"
     },
     "web/search/zh": {
       "desc": "中文全网搜索",
       "providers": [
+        {
+          "id": "web-search-anysearch-zh",
+          "type": "cli",
+          "status": "active",
+          "failure_domain": "remote-http",
+          "auth": "optional_api_key",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "有 ANYSEARCH_API_KEY 走账号（免费 1,000~2,000 次/天），无 Key 自动匿名免 Key（按 IP 限流）；401 不静默回退匿名"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-yuanbao",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "tc3_api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 TENCENT_WSA_SECRET_ID/KEY（涉及微信公众号／腾讯生态优先；每月 2,000~6,000 次免费）"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-doubao",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 DOUBAO_SEARCH_API_KEY（已显式配置即视为授权）"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-tavily-zh",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 TAVILY_API_KEY；固定 search_depth=basic；缺 Key 时回退 tavily-mcp"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
+        {
+          "id": "web-search-exa-zh",
+          "type": "cli",
+          "status": "conditional",
+          "failure_domain": "remote-http",
+          "auth": "api_key_env",
+          "bin": "python3",
+          "normalizer_provider": "lookup/web-search",
+          "requires": [
+            "在环境变量或本机 ~/.config/lookup/search.env 配置 EXA_API_KEY；缺 Key 时回退 exa-mcp"
+          ],
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        },
         {
           "id": "doubao-web-search",
           "type": "mcp-cli",
@@ -700,7 +850,7 @@
           "validator": "task_sufficient_with_provenance",
           "evidence_type": "excerpt",
           "requires": [
-            "已配置搜索专用 Key，并已在本地 search-accounts.json 完成一次性免费额度与超额停用边界核验"
+            "备选 Node MCP 入口；优先使用 web-search-doubao（search.env 直连）"
           ],
           "cost_tier": "T1"
         },
@@ -712,7 +862,7 @@
           "auth": "oauth_or_keyless_header",
           "bin": "mcporter",
           "requires": [
-            "优先已授权且已登记本机 search-accounts.json 一次性硬限额核验记录的 tavily-account；账号未核验或401时回退已核对无认证且带 Keyless Header 的 tavily 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
+            "优先已授权的 tavily-account；账号未授权或401时回退已核对无认证且带 Keyless Header 的 tavily 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
           ],
           "policy_args": [
             {
@@ -734,7 +884,7 @@
           "auth": "oauth_or_none",
           "bin": "mcporter",
           "requires": [
-            "优先已授权且已登记本机 search-accounts.json 一次性硬限额核验记录的宿主 Exa 连接器或 exa-account；账号未核验或未授权时回退已核对无认证的官方 exa 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
+            "优先已授权的宿主 Exa 连接器或 exa-account；账号未授权或401时回退已核对无认证的官方 exa 免 Key 入口；明确额度耗尽或权限阻断时不在同服务换入口"
           ],
           "_note": "账号和免 Key 额度分别核对，接入与回执验收见 search-routing.md；免 Key 自检不证明账号可用",
           "validator": "task_sufficient_with_provenance",
@@ -755,7 +905,7 @@
           "cost_tier": "T1"
         }
       ],
-      "_note": "国内主题优先豆包；查询语言不决定来源，中文查国外内容按 search-routing.md 的其他普通搜索顺序执行。"
+      "_note": "国内主题优先 AnySearch（腾讯／公众号生态优先元宝 WSA）→ 豆包 → Tavily → Exa；查询语言不决定来源，中文查国外内容按 search-routing.md 的海外／技术顺序执行。"
     },
     "web/ai-news": {
       "desc": "AI 圈资讯聚合",
@@ -776,6 +926,30 @@
           "validator": "task_sufficient_with_provenance",
           "freshness_provable": false,
           "evidence_type": "excerpt",
+          "cost_tier": "T1"
+        }
+      ]
+    },
+    "docs/context7": {
+      "desc": "查询第三方开源库与框架版本文档及代码示例",
+      "providers": [
+        {
+          "id": "lookup-context7-py",
+          "type": "cli",
+          "status": "active",
+          "failure_domain": "remote-http",
+          "auth": "optional-api-key",
+          "bin": "python3",
+          "normalizer_provider": "lookup/context7",
+          "validator": "task_sufficient_with_provenance",
+          "evidence_type": "excerpt",
+          "exit_codes": {
+            "0": "ok_or_empty",
+            "3": "partial",
+            "1": "error",
+            "2": "invalid_args"
+          },
+          "_note": "已装依赖优先读本地源码／类型定义；自动读取 CONTEXT7_API_KEY 或 search.env（兼容 context7.env，无则匿名）；核对 search_version（unverified 不当精确版本证据）与官方 sources",
           "cost_tier": "T1"
         }
       ]
@@ -876,7 +1050,7 @@
   },
   "cost_tiers": {
     "T0": "零费用本地／直连（OpenCLI、yt-dlp、bili-cli、fetch.sh、ego-lite、本地数据）",
-    "T1": "已配置免费／有限免费额度（豆包搜索、Tavily、Exa、宿主自带搜索、已配置免费转写）",
+    "T1": "已配置免费／有限免费额度（腾讯元宝 WSA、AnySearch、豆包搜索、Tavily、Exa、Context7、宿主自带搜索、已配置免费转写）",
     "T2": "付费 Skill／付费 MCP（默认关闭，仅在 T0/T1 受限或用户显式指定且费用边界获确认后启用）"
   }
 }

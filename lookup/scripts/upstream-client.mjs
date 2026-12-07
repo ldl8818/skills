@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 const helper = fileURLToPath(new URL('./upstream.py', import.meta.url));
 const python = 'python3';
-function inspect(args) {
+function inspect(args, env = process.env) {
   const result = spawnSync(python, [helper, ...args], {
-    encoding: 'utf8', timeout: 1500, maxBuffer: 65536,
+    env, encoding: 'utf8', timeout: 1500, maxBuffer: 65536,
   });
   if (result.error) {
     if (result.error.code === 'ENOENT') return null;
@@ -18,8 +18,8 @@ function inspect(args) {
   }
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
-export function opencliExecutable() {
-  const result = inspect(['resolve']);
+export function opencliExecutable(env = process.env) {
+  const result = inspect(['resolve'], env);
   if (result?.error) throw new Error(result.error);
   return result?.binary ? { binary: result.binary, supervised: result.supervised !== false } : { binary: 'opencli', supervised: false };
 }
@@ -28,14 +28,14 @@ export function supervisedCommand(selected, args, native = false) {
     ? [python, [helper, native ? 'native-use' : 'use', '--expected', selected.binary, '--', ...args]]
     : native ? [process.execPath, [fileURLToPath(new URL('./opencli-dispatch.mjs', import.meta.url)), selected.binary, ...args]] : [selected.binary, args];
 }
-export function checkUpdates(dependency, current) {
-  if (process.env.CI) return;
-  inspect(['check', dependency, '--background', ...(current ? ['--current', current] : [])]);
-  reportUpdates(dependency);
+export function checkUpdates(dependency, current, env = process.env) {
+  if (env.CI) return;
+  inspect(['check', dependency, '--background', ...(current ? ['--current', current] : [])], env);
+  reportUpdates(dependency, env);
 }
-export function reportUpdates(dependency) {
-  if (process.env.CI) return;
-  const result = inspect(['notices', dependency]);
+export function reportUpdates(dependency, env = process.env) {
+  if (env.CI) return;
+  const result = inspect(['notices', dependency], env);
   for (const notice of result?.notices ?? []) {
     console.error('LOOKUP_UPSTREAM_NOTICE ' + JSON.stringify(notice));
   }

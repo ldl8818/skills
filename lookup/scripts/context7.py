@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,10 +40,23 @@ class Context7Error(Exception):
         self.extra = extra or {}
 
 
-def default_env_file() -> Path:
+def default_env_files() -> list[Path]:
+    candidates: list[Path] = []
+    lookup_dir = os.environ.get("LOOKUP_CONFIG_DIR", "").strip()
+    if lookup_dir:
+        candidates.append(Path(lookup_dir) / "context7.env")
+        candidates.append(Path(lookup_dir) / "search.env")
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "lookup" / "context7.env"
+    candidates.append(base / "lookup" / "context7.env")
+    candidates.append(base / "lookup" / "search.env")
+    real_home = os.environ.get("AGY_REAL_HOME", "").strip()
+    if real_home:
+        for name in ("context7.env", "search.env"):
+            fallback = Path(real_home) / ".config" / "lookup" / name
+            if fallback not in candidates:
+                candidates.append(fallback)
+    return candidates
 
 
 def validate_base_url(base_url: str) -> str:
@@ -55,33 +70,82 @@ def validate_base_url(base_url: str) -> str:
     return base_url.rstrip("/")
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevent Authorization leakage on cross-origin or HTTPS->HTTP downgrade redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old_parsed = urllib.parse.urlsplit(req.full_url)
+        new_parsed = urllib.parse.urlsplit(newurl)
+        if new_parsed.scheme not in ("http", "https") or not new_parsed.hostname:
+            raise Context7Error("REDIRECT_REJECTED", "redirect target must be a valid HTTP(S) URL")
+        if new_parsed.username is not None or new_parsed.password is not None:
+            raise Context7Error("REDIRECT_REJECTED", "redirect target must not contain credentials")
+        if old_parsed.scheme == "https" and new_parsed.scheme != "https":
+            raise Context7Error("REDIRECT_DOWNGRADE", "refused HTTPS to HTTP redirect")
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            same_origin = (
+                old_parsed.scheme.lower() == new_parsed.scheme.lower()
+                and (old_parsed.hostname or "").lower() == (new_parsed.hostname or "").lower()
+                and old_parsed.port == new_parsed.port
+            )
+            if not same_origin:
+                redirected.headers = {
+                    k: v for k, v in redirected.headers.items() if k.lower() != "authorization"
+                }
+                redirected.unredirected_hdrs = {
+                    k: v for k, v in redirected.unredirected_hdrs.items() if k.lower() != "authorization"
+                }
+        return redirected
+
+
+def _is_empty_json_payload(body) -> bool:
+    if body is None:
+        return True
+    if isinstance(body, list):
+        return len(body) == 0
+    if isinstance(body, dict):
+        if not body:
+            return True
+        snippet_keys = ("codeSnippets", "infoSnippets", "results", "snippets")
+        present = [k for k in snippet_keys if k in body and isinstance(body[k], list)]
+        if present and all(len(body[k]) == 0 for k in present):
+            has_text = any(
+                isinstance(body.get(k), str) and body[k].strip()
+                for k in ("text", "content", "markdown", "answer")
+            )
+            return not has_text
+    return False
+
+
 def load_api_key(env_file: Path | None, no_key: bool) -> tuple[str | None, str]:
     if no_key:
         return None, "anonymous"
     env_key = os.environ.get("CONTEXT7_API_KEY", "").strip()
     if env_key:
         return env_key, "env"
-    target = env_file or default_env_file()
-    if target.is_file():
-        try:
-            with target.open("r", encoding="utf-8") as handle:
-                for raw_line in handle:
-                    line = raw_line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if line.startswith("export "):
-                        line = line[len("export "):].strip()
-                    if "=" not in line:
-                        continue
-                    name, value = line.split("=", 1)
-                    if name.strip() == "CONTEXT7_API_KEY":
-                        cleaned = value.strip()
-                        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
-                            cleaned = cleaned[1:-1].strip()
-                        if cleaned:
-                            return cleaned, "env_file"
-        except OSError as exc:
-            raise Context7Error("ENV_FILE_UNREADABLE", "could not read context7 env file") from exc
+    targets = [env_file] if env_file is not None else default_env_files()
+    for target in targets:
+        if target.is_file():
+            try:
+                with target.open("r", encoding="utf-8") as handle:
+                    for raw_line in handle:
+                        line = raw_line.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        if line.startswith("export "):
+                            line = line[len("export "):].strip()
+                        if "=" not in line:
+                            continue
+                        name, value = line.split("=", 1)
+                        if name.strip() == "CONTEXT7_API_KEY":
+                            cleaned = value.strip()
+                            if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+                                cleaned = cleaned[1:-1].strip()
+                            if cleaned:
+                                return cleaned, "env_file"
+            except OSError as exc:
+                raise Context7Error("ENV_FILE_UNREADABLE", "could not read context7 env file") from exc
     return None, "anonymous"
 
 
@@ -193,7 +257,7 @@ def positive_timeout(raw: str) -> float:
         value = float(raw)
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a number") from exc
-    if value <= 0 or value > 120:
+    if not math.isfinite(value) or value <= 0 or value > 120:
         raise argparse.ArgumentTypeError("must be between 0 and 120 seconds")
     return value
 
@@ -296,8 +360,9 @@ def query_context7(args: argparse.Namespace) -> int:
             headers["Authorization"] = f"Bearer {api_key}"
 
         req = urllib.request.Request(request_url, headers=headers, method="GET")
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
         fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+        with opener.open(req, timeout=args.timeout) as resp:
             raw = resp.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise Context7Error("RESPONSE_LIMIT", "response exceeds the 5 MB safety limit")
@@ -305,18 +370,21 @@ def query_context7(args: argparse.Namespace) -> int:
         text = raw.decode("utf-8", errors="replace")
         header_meta = extract_headers_meta(resp_headers)
         sources: list[str] = []
+        is_empty = False
         if args.output_format == "json":
             try:
                 parsed_body = json.loads(text)
             except ValueError as exc:
                 raise Context7Error("INVALID_JSON", "service returned malformed JSON") from exc
             sources = extract_libraries_from_json(parsed_body)
+            is_empty = _is_empty_json_payload(parsed_body)
             rendered = json.dumps(parsed_body, ensure_ascii=False, indent=2) + "\n"
         else:
             sources = extract_sources_from_txt(text)
             rendered = text if text.endswith("\n") else text + "\n"
+            is_empty = not rendered.strip()
 
-        if not rendered.strip():
+        if is_empty:
             emit_status(
                 status="empty",
                 auth_mode=auth_mode,
@@ -410,7 +478,7 @@ def query_context7(args: argparse.Namespace) -> int:
             error={"code": exc.code, "message": str(exc)},
         )
         return 1
-    except (TimeoutError, urllib.error.URLError, OSError):
+    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError):
         emit_status(
             status="error",
             auth_mode=auth_mode,

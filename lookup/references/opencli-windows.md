@@ -1,5 +1,7 @@
 # OpenCLI 执行与升级边界
 
+**按需跳转**：[发现与执行](#发现能力与执行) · [原生执行](#已验证动作的原生执行) · [Profile绑定](#profile-绑定) · [登录交接](#登录准备与恢复) · [浏览器接口](#浏览器接口与资源) · [连接诊断](#连接诊断) · [升级验收](#升级验收)
+
 选用 OpenCLI、诊断连接或评估升级时读取。lookup 维护任务边界，上游维护命令、异步执行、连接和浏览器资源。完整源码指纹基线为正式发布2.0.2，当前托管运行已兼容至2.0.3；随包入口接受 `>=2.0.2 <3`，版本范围不是所有后续版本已实测的承诺。**所有 OpenCLI 查询与发现统一经 `node scripts/opencli-run.mjs` 执行，不直接调用 PATH 中的裸 `opencli`**，避免系统旧版与本地新版 override 混用。
 
 全部170站点、1,289条公开命令、5套指南与开发维护能力统一见 [完整融合入口](OpenCLI融合.md)。本文件只维护共享执行边界；providers.json 中没有登记的动作仍可从原生注册表发现。
@@ -46,7 +48,7 @@ node scripts/opencli-run.mjs bilibili subtitle "$VIDEO_ID" -f json --lookup-fiel
 
 安装或首次配置时，在 ego-lite 中确认 Browser Bridge 的实际连接，再运行 `opencli profile list` 核对其 `contextId`。多连接时必须有来自 ego-lite 的对应证据，不按数量、默认值、连接顺序或别名猜测。原连接属于 Chrome 或身份未确认时停止，不用它打开登录页。
 
-将已确认结果保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/opencli-binding.json`；以下仅为格式示例，`example-context` 必须替换成实际值：
+将已确认结果保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/opencli-binding.json`（查找顺序：`${LOOKUP_CONFIG_DIR}/opencli-binding.json` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/opencli-binding.json` → 隔离 Profile 客户端当本地文件缺失时自动回退读取 `${AGY_REAL_HOME}/.config/lookup/opencli-binding.json`，并同步将 OpenCLI／Ego 子进程的 `HOME` 与 `XDG_*` 指向 `$AGY_REAL_HOME` 以复用本机托管版本与 Ego Lite 绑定；若隔离 Profile 内已存在独立配置文件则优先本地、绝不静默回退）；以下仅为格式示例，`example-context` 必须替换成实际值：
 
 ```json
 {
@@ -111,7 +113,7 @@ node scripts/opencli-run.mjs browser <command> --help -f json
 | `doctor_failed` | 先按实际错误判断参数、配置、执行环境或连接问题，不推断扩展没开启；Profile 错配、权限拒绝及结果未知沿用其停止条件 |
 | `not_applicable` | 当前选中 CDP，Bridge 探针不适用；按已授权的 CDP 环境验证目标动作，不切回另一连接 |
 
-同一任务不循环诊断。已核实的连接失败或目标动作缺口只确定处理作用域，不自动批准通用浏览器兜底；单次探针不代表 OpenCLI、Agent Reach 或全部 CLI 能力不可用。适配器报结构／选择器错误时读取当前 `opencli-autofix`，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 优先完成已有授权覆盖的本地修复与验证。普通查询不自动安装或发布修复；不得将既有修复授权误读为每轮均需重新确认。
+同一任务不循环诊断。已核实的连接失败或目标动作缺口只确定处理作用域，不自动批准通用浏览器兜底；单次探针不代表 OpenCLI、Agent Reach 或全部 CLI 能力不可用。适配器报结构／选择器错误时，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 区分日常查询模式（确认非登录／风控／断连后单会话兜底1次并用陈述句注明）与维护修复模式（读取当前 `opencli-autofix` 并在已有授权内完成本地修复与验证）。普通查询不自动安装或发布修复；不得将既有修复授权误读为每轮均需重新确认。
 
 ### 小红书新版搜索适配
 

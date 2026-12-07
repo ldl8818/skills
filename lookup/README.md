@@ -6,7 +6,7 @@ lookup 融合 Agent Reach 的完整渠道与环境能力、OpenCLI 全部执行�
 
 lookup 当前为 2.7.0，提供一屏免费优先路由（`T0` 零费用本地／直连 → `T1` 已核验免费／有限免费额度 → `T2` 付费预留），纯 API／CLI／MCP 查询无需执行浏览器选路；平台抓取区分日常查询模式（确认改版失效且非登录／风控阻断可单会话 `ego-lite` 兜底1次）与维护修复模式（最多3轮修复）。完整纳入 Agent Reach 1.6.1主分支 `8d9ecc1` 的126个来源文件、14个原生渠道及40个动作、15类 CLI 和3份参考；同时纳入 OpenCLI 源码基线2.0.2（170站点、1,223条站点命令、66条内置命令及全部5套 Skill），托管运行入口已兼容并验证至2.0.3（统一经 `scripts/opencli-run.mjs` 调用，不直接跑裸 `opencli`）。Agent Reach 来源随压缩快照保存，原始竞争 Skill 不进入自动发现；平台可用性仍取决于本机工具、账号和当前真实结果。
 
-平台抓取优先发现并实测 OpenCLI 动作，保留 yt-dlp 等更合适的专用 CLI；日常查询确认因网站改版导致适配失效（非断连／登录／风控）时，可直接用 `ego-lite` 兜底先交付结果并提示是否另起修复；仅维护修复模式执行最多3轮有效修复。轮次、记录与停止条件统一见 [适配器修复与浏览器兜底](references/failure-domains.md#适配器修复与浏览器兜底)。连接探针不能代替业务调用；用户指定、视觉／交互目标和账号／权限边界分别判断。全网搜索顺序只用于全网搜索。小红书新版布局的定向修复见[执行与诊断](references/opencli-windows.md#小红书新版搜索适配)。
+平台抓取优先发现并实测 OpenCLI 动作，保留 yt-dlp 等更合适的专用 CLI；日常查询确认因网站改版导致适配失效（非断连／登录／风控）时，可单会话切 `ego-lite` 兜底1次先交付结果，并在末尾用陈述句注明失效动作，不以问句邀聊；仅维护修复模式执行最多3轮有效修复。轮次、记录与停止条件统一见 [适配器修复与浏览器兜底](references/failure-domains.md#适配器修复与浏览器兜底)。连接探针不能代替业务调用；用户指定、视觉／交互目标和账号／权限边界分别判断。全网搜索顺序只用于全网搜索。小红书新版布局的定向修复见[执行与诊断](references/opencli-windows.md#小红书新版搜索适配)。
 
 lookup 2.6.0为部分只读动作增加 ego 原生执行：保持 OpenCLI 完整平台适配器，由同一运行入口按本机资格自动选择执行通道。小红书笔记和 B站字幕已接入薄适配，只有对照结果一致且实测收益达到要求的动作才自动启用；其他动作继续原 CLI。使用 `--lookup-fields` 可只返回当前任务需要的字段；未指定时保持完整输出。用法与资格失效、失败停止规则见 [已验证动作的原生执行](references/opencli-windows.md#已验证动作的原生执行)。
 
@@ -16,12 +16,12 @@ lookup 2.6.0为部分只读动作增加 ego 原生执行：保持 OpenCLI 完整
 
 直接描述要找什么、时间范围和期望结果即可，不必先指定工具。lookup 负责选择路径和核验证据，实际读取由下面列出的工具完成；工具与账号需要在当前环境可用。
 
-历史能力验证以 lookup 1.16.0、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为基线；本次补验为 lookup 2.1.1工作区与 OpenCLI 2.0.2，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
+历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.7.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
 
 | 类别 | 可以直接提出的请求 | 调用的能力 | 已验证范围与使用条件 |
 |---|---|---|---|
-| 全网搜索与近期资讯 | 找近一周的 AI 工具更新，附原始出处和发布时间。 | 宿主搜索、已连接搜索服务；国内内容优先豆包 → Tavily → Exa；其他普通搜索 Exa → Tavily → 豆包 | Tavily／Exa 的账号与免 Key 搜索均有真实验证；优先满足授权、归属和免费边界的账号，条件未确认时可用明确免 Key 入口。豆包 Global 沿用既有真实验证，本轮按用户要求只验费用阻断与合成场景。独立用户流程与限流回放的覆盖见 ROADMAP；时间缺失时不能认定为近期。 |
-| 官方资料与技术核实 | 查这个库当前版本的超时默认值，说明和旧版本有什么不同。 | 官方文档、GitHub、搜索 | 已真实核对官方参数及版本差异；教程和摘要只用于定位，结论需对应版本原文。 |
+| 全网搜索与近期资讯 | 找近一周的 AI 工具更新，附原始出处和发布时间。 | `scripts/web-search.py`（统一读取本机 `~/.config/lookup/search.env`：国内优先 AnySearch → 腾讯元宝 WSA → 豆包；海外优先 Exa → Tavily → AnySearch）、`mcporter` 兜底与宿主搜索 | AnySearch（Developer Key）、腾讯元宝 WSA、豆包（global）、Exa（API Key / OAuth / 免 Key）、Tavily（API Key / OAuth）与 Context7 均已实网验通。时间缺失时不能认定为近期。 |
+| 官方资料与技术核实 | 查这个库当前版本的超时默认值，说明和旧版本有什么不同。 | 本地源码／类型定义、`scripts/context7.py`（Context7 API）、官方文档、GitHub、搜索 | 已真实核对官方参数及版本差异；教程和摘要只用于定位，结论需对应版本原文，Context7 须核对 `search_version` 与官方 sources。 |
 | 普通网页阅读 | 总结这篇博客的核心观点，不用保存全文。 | 原站 HTTP、本地正文提取；动态页使用浏览器 | 真实博客正文读取通过；登录页、动态壳和截断内容须补证，不能直接当正文。 |
 | 多来源研究 | 比较这两篇文章的结论，解释样本和统计口径为何不同。 | 原文检索、来源比对和研究综合规则 | 不同样本与条件的合成材料已受控验证；转载数量不代表独立来源数量。 |
 | 论坛与评论 | 从 V2EX 找两篇工具讨论，结合正文和评论总结优缺点。 | OpenCLI 站点动作或浏览器 | 已真实读取两篇正文及部分评论；未证明任意评论区或全部分页均已覆盖。 |
@@ -99,7 +99,8 @@ flowchart TB
     enough{"证据足以回答？"}
     done["带来源交付已证实结论"]
     recover["只补证据缺口，或按故障作用域<br/>选择真正独立的授权路径"]
-    repair["适配器修复与原目标验收<br/>遵守修复轮次及停止条件"]
+    dailyFallback["日常查询模式（默认）<br/>非风控／断连改版失效 → 单会话兜底1次<br/>末尾陈述句注明失效动作"]
+    repair["维护修复模式<br/>适配器修复与原目标验收<br/>遵守最多3轮及停止条件"]
     blocked["保留已取得内容，报告具体阻塞"]
 
     agent --> lookup
@@ -117,7 +118,9 @@ flowchart TB
     evidence --> enough
     enough -->|是| done
     enough -->|否／部分／失败| recover
-    recover -->|适配器缺陷| repair
+    recover -->|日常模式：改版失效| dailyFallback
+    dailyFallback -->|符合兜底边界| browser
+    recover -->|维护模式：适配器缺陷| repair
     recover -->|其他缺口且符合选路条件| choose
     repair -->|原目标通过| evidence
     repair -->|三轮未成且符合兜底条件| browser
@@ -165,7 +168,7 @@ Ego 原操作已完成或取消后，可用 `lookup upgrade ego-browser --retry`
 
 ## 按需依赖
 
-Tavily／Exa 用户级账号／免 Key 接入、豆包配置与额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。lookup 1.18.2按内容来源选路：国内内容优先豆包，其他普通搜索使用 Exa → Tavily → 豆包；补清账号免费边界未确认时的免 Key 选择和本地执行环境失败的判断。Exa 独立自检继续保留，Tavily 按文档命令单独验收；上表其他平台沿用注明的既有基线，不代表本次重新验收全部平台。
+统一 API Key 直连（`scripts/web-search.py` 读取 `~/.config/lookup/search.env`，模板见 [`.env.example`](.env.example)）与 `mcporter` 兜底配置及额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。选路按内容来源而非语言：国内内容优先 AnySearch → 腾讯元宝 WSA（公众号／腾讯生态优先）→ 豆包 → Tavily → Exa；海外／技术优先 Exa → Tavily → AnySearch。Exa 免 Key 独立自检继续保留；上表其他平台沿用注明的既有基线。
 
 | 依赖 | 用途与边界 |
 |---|---|
@@ -175,7 +178,7 @@ Tavily／Exa 用户级账号／免 Key 接入、豆包配置与额度切换见 [
 | yt-dlp 与其要求的 JS runtime | YouTube 搜索及人工／自动字幕 |
 | ffmpeg／ffprobe 与可用 ASR | 按需核对、转换媒体和转写音轨；模型或服务需另行配置 |
 | bili-cli | B站搜索／详情／音频的可选直接路径 |
-| mcporter 与已配置的 Tavily／Exa／豆包 | 可选搜索来源，额度和费用边界分别核对，不要求每个人都安装 |
+| `scripts/web-search.py`（`search.env`）与可选 `mcporter` | 统一标准库五通道搜索（AnySearch／元宝 WSA／豆包／Exa／Tavily）及可选 MCP 兜底，不要求全部安装 |
 | Agent Reach 融合引擎 | 完整原始资料随包；需要时用 `scripts/reach.py prepare` 准备私有 Python 环境，诊断、配置和转写通过同一来源执行；不注册额外 Skill |
 | python3、curl、jq | 正文提取、结果处理和 OpenCLI 门禁／合约检查 |
 | ego lite 与随包执行指南 | 按浏览器路由选中后用 `ego-browser skill` 读取正式接口；平台抓取仍遵守修复门槛，不注册额外自动入口 |
@@ -266,6 +269,7 @@ node scripts/find-url.mjs "<关键词>" --since 7d
 | 文件 | 读取时机 |
 |---|---|
 | [任务选路.md](references/任务选路.md) | 多后端筛选、复用上游资料及区分环境可用与任务完成 |
+| [Agent-Reach融合.md](references/Agent-Reach融合.md) | Agent Reach 14原生渠道／40动作、私有环境、客户端发现入口守卫与完整性门禁 |
 | [OpenCLI融合.md](references/OpenCLI融合.md) | 全部站点与内置命令、5套指南、CDP、插件及适配器开发维护 |
 | [浏览器选路.md](references/浏览器选路.md) | CLI 优先、操作前身份核实、本地开发例外与 ego-lite 唯一边界 |
 | [动态页面读取.md](references/动态页面读取.md) | 内容就绪与有界等待、登录提示、访问上下文、iframe／Shadow DOM |

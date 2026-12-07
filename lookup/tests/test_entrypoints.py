@@ -335,9 +335,11 @@ print(json.dumps(entries.migrate(*map(Path, sys.argv[2:]))), flush=True)
         self.addCleanup(setattr, entries, 'GUARD_PYTHON', original)
         payload = self._install_guard()
         self.assertEqual(payload['python'], str(stable))
-        script = Path(payload['script']).read_text()
-        self.assertIn(json.dumps(str(stable)), script)
+        script = Path(payload['script']).read_text(encoding='utf-8')
+        import shlex
+        self.assertIn(shlex.quote(str(stable)), script)
         self.assertNotIn('Cellar', script)
+        self.assertEqual(payload['label'], 'com.lookup.entry-guard')
 
     def test_install_guard_falls_back_to_current_interpreter_without_homebrew(self):
         original = entries.GUARD_PYTHON
@@ -345,6 +347,50 @@ print(json.dumps(entries.migrate(*map(Path, sys.argv[2:]))), flush=True)
         self.addCleanup(setattr, entries, 'GUARD_PYTHON', original)
         payload = self._install_guard()
         self.assertEqual(payload['python'], sys.executable)
+
+    def test_install_guard_shell_quotes_metacharacters_and_rejects_symlinks(self):
+        import subprocess
+        weird_lookup = self.home / 'dir$(touch pwned)`id`'
+        weird_lookup.mkdir()
+        (weird_lookup / 'SKILL.md').write_text('---\nname: lookup\n---\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = entries.main(['install-guard', '--home', str(self.home), '--lookup-root', str(weird_lookup), '--no-load'])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        script_text = Path(payload['script']).read_text(encoding='utf-8')
+        self.assertIn("LOOKUP_ROOT='", script_text)
+        syntax = subprocess.run(['zsh', '-n', payload['script']], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        # Symlink target for guard script must be rejected.
+        Path(payload['script']).unlink()
+        Path(payload['script']).symlink_to(self.home / 'outside-target')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = entries.main(['install-guard', '--home', str(self.home), '--lookup-root', str(self.lookup), '--no-load'])
+        self.assertEqual(code, 78)
+        self.assertIn('guard_target_symlink_rejected', err.getvalue())
+
+    def test_install_guard_fails_closed_on_non_macos_when_loading(self):
+        from unittest.mock import patch
+        with patch.object(entries.sys, 'platform', 'linux'), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = entries.main(['install-guard', '--home', str(self.home), '--lookup-root', str(self.lookup)])
+        self.assertEqual(code, 78)
+        self.assertIn('install_guard_requires_macos', err.getvalue())
+
+    def test_dangling_competing_symlink_prunes_cleanly_without_deadlock(self):
+        entries.migrate(self.home, self.lookup, self.storage)
+        broken = self.shared / 'ego-browser'
+        broken.symlink_to(self.home / 'deleted-app-bundle/ego-browser')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(entries.main(['audit', '--home', str(self.home), '--lookup-root', str(self.lookup)]), 3)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = entries.main(['guard', '--home', str(self.home), '--lookup-root', str(self.lookup), '--quiet'])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertTrue(payload['changed'])
+        self.assertGreaterEqual(payload['pruned'], 1)
+        self.assertFalse(entries.existing(broken))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(entries.main(['audit', '--home', str(self.home), '--lookup-root', str(self.lookup)]), 0)
 
 
 if __name__ == '__main__':

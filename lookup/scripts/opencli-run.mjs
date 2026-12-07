@@ -2,7 +2,7 @@
 // lookup policy boundary; execution and async lifecycle belong to OpenCLI.
 import { spawn, spawnSync } from 'node:child_process'
 import { opencliExecutable, supervisedCommand, checkUpdates, reportUpdates } from './upstream-client.mjs'
-import { resolveBinding } from './opencli-profile.mjs'
+import { realHomeEnv, resolveBinding } from './opencli-profile.mjs'
 import { lookupOptions } from './opencli-native.mjs'
 
 function fail(code, message) {
@@ -19,7 +19,8 @@ function values(name) {
     : arg.startsWith(name + '=') ? [arg.slice(name.length + 1)] : [])
 }
 let profile
-try { ({profile} = resolveBinding(values('--profile'))) }
+let effectiveHome
+try { ({profile, effective_home: effectiveHome} = resolveBinding(values('--profile'))) }
 catch (error) { fail(error.code, error.message) }
 if (process.env.OPENCLI_DAEMON_PORT?.trim()) {
   fail('OPENCLI_CONFIG_REJECTED', 'OpenCLI 2 no longer supports OPENCLI_DAEMON_PORT; remove the old setting')
@@ -37,10 +38,11 @@ if (!/^[0-9]+$/.test(budget) || !Number.isSafeInteger(Number(budget))
     || Number(budget) < 1 || Number(budget) > 3600000) {
   fail('OPENCLI_RUN_CONFIG_INVALID', 'LOOKUP_OPENCLI_TIMEOUT_MS must be an integer from 1 to 3600000')
 }
-const env = {...process.env, OPENCLI_PROFILE: profile, OPENCLI_CLOSE_OWNED_TAB: '1'}
+const runtimeBaseEnv = realHomeEnv(process.env, effectiveHome)
+const env = {...runtimeBaseEnv, OPENCLI_PROFILE: profile, OPENCLI_CLOSE_OWNED_TAB: '1'}
 const started = Date.now()
 let selected
-try { selected = opencliExecutable() }
+try { selected = opencliExecutable(runtimeBaseEnv) }
 catch (error) { fail('LOOKUP_UPSTREAM_STATE_INVALID', error.message) }
 const version = spawnSync(selected.binary, ['--version'], {
   env, encoding: 'utf8', timeout: Math.min(5000, Number(budget)), maxBuffer: 65536,
@@ -53,7 +55,7 @@ if (!match || (Number(match[1]) === 0 && Number(match[2]) < 2)) {
   fail('OPENCLI_VERSION_UNSUPPORTED', 'Requires OpenCLI >=2.0.2 <3; qualify changed contracts before upgrading')
 }
 if (!options.some(arg => ['--version', '--help', '-h'].includes(arg))) {
-  checkUpdates('opencli', version.stdout.trim())
+  checkUpdates('opencli', version.stdout.trim(), runtimeBaseEnv)
 }
 const remaining = Number(budget) - (Date.now() - started)
 if (remaining <= 0) fail('OPENCLI_ENTRY_TIMEOUT', 'Budget exhausted before dispatch')
@@ -65,19 +67,26 @@ const supported = ['xiaohongshu/note', 'bilibili/subtitle'].includes(command.sli
 const nativeWorker = !options.some(arg => ['--version', '--help', '-h'].includes(arg)) && (supported || parsed.fields || parsed.engine === 'ego')
 const forwarded = [...(nativeWorker ? ['--lookup-engine', parsed.engine, ...(parsed.fields ? ['--lookup-fields', parsed.fields.join(',')] : [])] : []), ...pinnedArgs]
 const [executable, dispatchArgs] = supervisedCommand(selected, forwarded, nativeWorker)
-const child = spawn(executable, dispatchArgs, {env, stdio: 'inherit', shell: false})
+const detached = !selected.supervised && process.platform !== 'win32'
+const child = spawn(executable, dispatchArgs, {env, stdio: 'inherit', shell: false, detached})
 let stoppedCode
 let killTimer
+function signalChild(sig) {
+  if (detached && child.pid) {
+    try { process.kill(-child.pid, sig); return } catch {}
+  }
+  try { child.kill(sig) } catch {}
+}
 function stop(signal, code, reason) {
   if (stoppedCode) return
   stoppedCode = code
   console.error(JSON.stringify({error: {code: 'OUTCOME_UNKNOWN', original_code: reason,
     message: 'CLI stopped; browser work may continue. Inspect the original outcome before retrying.'},
   phase: 'action', outcome_unknown: true, retryable: false}))
-  child.kill(signal)
-  // The supervisor owns its process group and usage lock through cancellation.
-  // Killing it first would orphan the action and release ownership too early.
-  if (!selected.supervised) killTimer = setTimeout(() => child.kill('SIGKILL'), 500)
+  signalChild(signal)
+  // The supervisor owns its process group and usage lock through cancellation
+  // (up to 2s grace). Keep a later fallback timer so a stuck supervisor exits.
+  killTimer = setTimeout(() => signalChild('SIGKILL'), selected.supervised ? 5000 : 500)
 }
 const timer = setTimeout(() => stop('SIGTERM', 75, 'OPENCLI_RUN_DEADLINE_EXCEEDED'), remaining)
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
@@ -91,6 +100,6 @@ child.on('error', error => {
 child.on('close', (code, signal) => {
   clearTimeout(timer)
   clearTimeout(killTimer)
-  if (!process.env.CI && !options.some(arg => ['--version', '--help', '-h'].includes(arg))) reportUpdates('opencli')
+  if (!runtimeBaseEnv.CI && !options.some(arg => ['--version', '--help', '-h'].includes(arg))) reportUpdates('opencli', runtimeBaseEnv)
   process.exitCode = stoppedCode ?? code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143)
 })

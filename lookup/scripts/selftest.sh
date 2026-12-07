@@ -15,6 +15,10 @@
 
 set -uo pipefail
 
+if [[ "$#" -gt 1 ]]; then
+  printf '用法：bash scripts/selftest.sh [--auth|--live|--search]\n'
+  exit 2
+fi
 AUTH=0
 LIVE=0
 case "${1:-}" in
@@ -168,22 +172,6 @@ else
   bad "providers.json 不可解析、schema 错误或 OpenCLI 合约字段不完整"
 fi
 
-if [[ "$PROVIDERS_OK" -eq 1 ]]; then
-  while IFS=$'	' read -r cmd required; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ok "${cmd}（provider 依赖）"
-    elif [[ "$required" == true ]]; then
-      bad "$cmd 不在 PATH —— active provider 不可用"
-    else
-      skip "$cmd 未安装，仅影响 conditional 候选；按任务需要启用"
-    fi
-  done < <(jq -r '[.actions[].providers[] | select(.status == "active" or .status == "conditional")
-    | {bin: (if .type == "opencli" then "opencli" else .bin end), required: (.status == "active")}
-    | select(.bin != null)] | group_by(.bin)[] | [.[0].bin, (any(.[]; .required) | tostring)] | @tsv' "$PROVIDERS_JSON")
-else
-  skip "策略台账无效，无法派生 provider 依赖"
-fi
-
 FETCH_SH="$SELF_DIR/fetch.sh"
 if [[ -f "$FETCH_SH" && -f "$SELF_DIR/fetch_local.py" ]] && bash -n "$FETCH_SH"; then
   ok "lookup 本地提取脚本存在，Shell 语法通过"
@@ -199,15 +187,68 @@ for script in find-url.mjs match-site.mjs ego-spaces.mjs opencli-profile.mjs ope
   fi
 done
 
+extra_mjs_bad=0
+extra_mjs_count=0
+for mjs_path in "$SELF_DIR"/*.mjs; do
+  [[ -f "$mjs_path" ]] || continue
+  mjs_name="$(basename "$mjs_path")"
+  case "$mjs_name" in
+    find-url.mjs|match-site.mjs|ego-spaces.mjs|opencli-profile.mjs|opencli-run.mjs) continue ;;
+  esac
+  extra_mjs_count=$((extra_mjs_count + 1))
+  if ! node --check "$mjs_path" 2>/dev/null; then
+    bad "scripts/$mjs_name 存在语法错误"
+    extra_mjs_bad=$((extra_mjs_bad + 1))
+  fi
+done
+if [[ "$extra_mjs_count" -gt 0 && "$extra_mjs_bad" -eq 0 ]]; then
+  ok "其余 ${extra_mjs_count} 个 .mjs 脚本语法通过"
+fi
+
+py_bad=0
+py_count=0
+for py_path in "$SELF_DIR"/*.py; do
+  [[ -f "$py_path" ]] || continue
+  py_name="$(basename "$py_path")"
+  py_count=$((py_count + 1))
+  if ! python3 -B -c 'import pathlib, sys; compile(pathlib.Path(sys.argv[1]).read_bytes(), sys.argv[1], "exec")' "$py_path" 2>/dev/null; then
+    bad "scripts/$py_name 存在语法错误"
+    py_bad=$((py_bad + 1))
+  fi
+done
+if [[ "$py_count" -gt 0 && "$py_bad" -eq 0 ]]; then
+  ok "全部 ${py_count} 个 Python 脚本语法通过"
+fi
+
+RUNNER_OK=0
 runner_stderr=$(mktemp "$TEMP_ROOT/lookup-selftest-version.XXXXXX")
 TEMP_FILES+=("$runner_stderr")
 runner_version=$(node "$SELF_DIR/opencli-run.mjs" --version 2>"$runner_stderr")
 runner_status=$?
 if [[ "$runner_status" -eq 0 ]] && [[ "$runner_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   ok "OpenCLI 策略入口可执行（${runner_version}）"
+  RUNNER_OK=1
 else
   runner_error=$(<"$runner_stderr")
   bad "OpenCLI 策略入口运行失败：${runner_version:0:100} ${runner_error:0:180}"
+fi
+
+if [[ "$PROVIDERS_OK" -eq 1 ]]; then
+  while IFS=$'	' read -r cmd required; do
+    if [[ "$cmd" == "opencli" && "$RUNNER_OK" -eq 1 ]]; then
+      ok "opencli（已通过托管入口就绪）"
+    elif command -v "$cmd" >/dev/null 2>&1; then
+      ok "${cmd}（provider 依赖）"
+    elif [[ "$required" == true ]]; then
+      bad "$cmd 不在 PATH —— active provider 不可用"
+    else
+      skip "$cmd 未安装，仅影响 conditional 候选；按任务需要启用"
+    fi
+  done < <(jq -r '[.actions[].providers[] | select(.status == "active" or .status == "conditional")
+    | {bin: (if .type == "opencli" then "opencli" else .bin end), required: (.status == "active")}
+    | select(.bin != null)] | group_by(.bin)[] | [.[0].bin, (any(.[]; .required) | tostring)] | @tsv' "$PROVIDERS_JSON")
+else
+  skip "策略台账无效，无法派生 provider 依赖"
 fi
 
 # ---------- 2. OpenCLI L3 健康门禁 ----------
@@ -231,7 +272,7 @@ fi
 
 # ---------- 3. OpenCLI 公开帮助与策略合约 ----------
 head_ "OpenCLI 命令合约（按动作读取公开帮助）"
-if command -v opencli >/dev/null 2>&1 && [[ "$PROVIDERS_OK" -eq 1 ]]; then
+if [[ "$RUNNER_OK" -eq 1 && "$PROVIDERS_OK" -eq 1 ]]; then
   while IFS= read -r spec; do
     command_id=$(jq -r '.command' <<<"$spec")
     provider_status=$(jq -r '.status' <<<"$spec")
@@ -369,14 +410,28 @@ else
 fi
 
 # ---------- 汇总 ----------
-GUARD_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/lookup/entry-guard.log"
-if [[ -f "$GUARD_LOG" ]]; then
-  last_guard_line=$(tail -n 1 "$GUARD_LOG" 2>/dev/null || true)
-  if [[ "$last_guard_line" == *"ERROR"* ]]; then
-    bad "入口守卫最近一次记录含 ERROR：${last_guard_line:0:140}"
-  else
+GUARD_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/lookup"
+GUARD_LOG="$GUARD_STATE_DIR/entry-guard.log"
+GUARD_ERR_LOG="$GUARD_STATE_DIR/entry-guard.err.log"
+if [[ -f "$GUARD_LOG" || -f "$GUARD_ERR_LOG" ]]; then
+  guard_ok=1
+  if [[ -f "$GUARD_LOG" ]]; then
+    last_guard_line=$(tail -n 1 "$GUARD_LOG" 2>/dev/null || true)
+    if [[ "$last_guard_line" == *"ERROR"* ]]; then
+      bad "入口守卫最近一次记录含 ERROR：${last_guard_line:0:140}"
+      guard_ok=0
+    fi
+  fi
+  if [[ -s "$GUARD_ERR_LOG" ]]; then
+    last_err_line=$(tail -n 1 "$GUARD_ERR_LOG" 2>/dev/null || true)
+    bad "入口守卫 stderr 日志非空：${last_err_line:0:140}"
+    guard_ok=0
+  fi
+  if [[ "$guard_ok" -eq 1 ]]; then
     ok "入口守卫日志无最新报错"
   fi
+else
+  skip "未发现入口守卫日志（如未安装 macOS LaunchAgent 守卫属正常）"
 fi
 skip "Exa／豆包搜索未在本模式验证；--search 单独验证 Exa 免 Key 搜索"
 printf '\n\033[1m结果\033[0m  通过 %d  失败 %d  跳过 %d\n' "$PASS" "$FAIL" "$SKIP"

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """One bounded, real Exa keyless search; Doubao configuration only, never billed probes."""
 import json
+import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -9,6 +11,52 @@ import time
 from urllib.parse import urlsplit
 
 EXA_URL = "https://mcp.exa.ai/mcp"
+VALID_SEARCH_SERVICES = ("exa", "tavily", "doubao", "yuanbao", "anysearch")
+
+
+def default_accounts_file() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "lookup" / "search-accounts.json"
+
+
+def load_search_accounts(path: Path | None = None) -> dict:
+    """Validate optional one-time free-tier verification ledger (no secrets)."""
+    target = path or default_accounts_file()
+    if not target.exists():
+        return {"status": "not_configured", "path": str(target), "verified_services": []}
+    if target.is_symlink() or not target.is_file():
+        return {"status": "invalid", "path": str(target), "error": "ACCOUNTS_FILE_UNSUPPORTED"}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"status": "invalid", "path": str(target), "error": "ACCOUNTS_JSON_INVALID"}
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("accounts"), dict):
+        return {"status": "invalid", "path": str(target), "error": "ACCOUNTS_SCHEMA_INVALID"}
+    verified = []
+    services = {}
+    for service, entry in data["accounts"].items():
+        if service not in VALID_SEARCH_SERVICES or not isinstance(entry, dict):
+            return {"status": "invalid", "path": str(target), "error": "ACCOUNTS_SERVICE_INVALID"}
+        flag = entry.get("free_tier_verified")
+        policy = entry.get("overage_policy")
+        when = entry.get("verified_at")
+        if (not isinstance(flag, bool) or not isinstance(policy, str) or not policy.strip()
+                or not isinstance(when, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", when.strip())):
+            return {"status": "invalid", "path": str(target), "error": "ACCOUNTS_ENTRY_INVALID"}
+        services[service] = {
+            "free_tier_verified": flag,
+            "overage_policy": policy.strip(),
+            "verified_at": when.strip(),
+        }
+        if flag:
+            verified.append(service)
+    return {
+        "status": "ok",
+        "path": str(target),
+        "verified_services": sorted(verified),
+        "accounts": services,
+    }
 
 
 class CheckError(Exception):
@@ -48,7 +96,8 @@ def sources_from(payload):
 
 def check():
     report = {"scope": "exa_keyless_search", "exa": {"status": "error"},
-              "doubao": {"status": "not_checked", "live_query": "not_run"}}
+              "doubao": {"status": "not_checked", "live_query": "not_run"},
+              "accounts": load_search_accounts()}
     deadline = time.monotonic() + 45
     phase = "config"
 
@@ -124,8 +173,12 @@ def check():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--accounts"]:
+        accounts_report = load_search_accounts()
+        print(json.dumps(accounts_report, ensure_ascii=False))
+        sys.exit(0 if accounts_report["status"] in ("ok", "not_configured") else 1)
     if sys.argv[1:]:
-        print("Usage: python3 scripts/search-check.py (performs one real free search)", file=sys.stderr)
+        print("Usage: python3 scripts/search-check.py [--accounts] (default performs one real free search)", file=sys.stderr)
         sys.exit(2)
     result, exit_code = check()
     print(json.dumps(result, ensure_ascii=False))

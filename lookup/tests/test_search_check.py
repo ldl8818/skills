@@ -151,6 +151,36 @@ else:sys.exit(99)
             with self.subTest(url=url), self.assertRaises(CHECK.CheckError):
                 CHECK.sources_from(payload)
 
+    def test_search_accounts_ledger_validation(self):
+        cfg_dir = self.root / "cfg"
+        env = dict(self.env, XDG_CONFIG_HOME=str(cfg_dir))
+        missing = subprocess.run([sys.executable, str(ROOT / "scripts/search-check.py"), "--accounts"],
+                                 env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(missing.returncode, 0)
+        self.assertEqual(json.loads(missing.stdout)["status"], "not_configured")
+
+        ledger = cfg_dir / "lookup/search-accounts.json"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(json.dumps({
+            "version": 1,
+            "accounts": {
+                "exa": {"free_tier_verified": True, "overage_policy": "hard_stop", "verified_at": "2026-10-22"},
+                "tavily": {"free_tier_verified": False, "overage_policy": "unknown", "verified_at": "2026-10-22"},
+            },
+        }), encoding="utf-8")
+        valid = subprocess.run([sys.executable, str(ROOT / "scripts/search-check.py"), "--accounts"],
+                               env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(valid.returncode, 0)
+        data = json.loads(valid.stdout)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["verified_services"], ["exa"])
+
+        ledger.write_text(json.dumps({"version": 1, "accounts": {"unknown_svc": {}}}), encoding="utf-8")
+        invalid = subprocess.run([sys.executable, str(ROOT / "scripts/search-check.py"), "--accounts"],
+                                 env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(invalid.returncode, 1)
+        self.assertEqual(json.loads(invalid.stdout)["status"], "invalid")
+
 
 if __name__ == "__main__":
     unittest.main()

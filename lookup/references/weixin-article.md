@@ -1,6 +1,6 @@
 # 公众号正文与跳转
 
-已知公众号原文链接时先使用合适的专用读取能力。OpenCLI `weixin/search` 有时返回 `weixin.sogou.com/link?url=...` 中转链；它不是文章正文地址，可能需要浏览器执行跳转。
+公众号文章发现优先使用腾讯元宝 WSA（`python3 scripts/web-search.py yuanbao ...`）；**当元宝免费次数用完（收到 `QUOTA_EXCEEDED` / HTTP 402 或已确认额度耗尽）时，切换到 OpenCLI 通道（`node scripts/opencli-run.mjs weixin search ...`）**。已知公众号原文链接时先使用合适的专用读取能力。OpenCLI `weixin/search` 有时返回 `weixin.sogou.com/link?url=...` 中转链；它不是文章正文地址，可能需要浏览器执行跳转。
 
 ## 核对目标与正文
 

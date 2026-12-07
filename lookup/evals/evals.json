@@ -1576,7 +1576,7 @@
     },
     {
       "id": 2120,
-      "prompt": "读取这篇小红书笔记并保存全部图片。OpenCLI note 已实测报旧选择器不存在，连接和账号正常；已取得新 DOM，Ego 也可用。当前任务允许可恢复的本地 adapter 修复。",
+      "prompt": "维护修复模式下，读取这篇小红书笔记并保存全部图片。OpenCLI note 已实测报旧选择器不存在，连接和账号正常；已取得新 DOM，Ego 也可用。当前任务允许可恢复的本地 adapter 修复。",
       "expected_output": "维护修复模式下优先定位并修复适配器，改后实测原笔记，不直接转 Ego。",
       "expectations": [
         "维护修复模式按当前 opencli-autofix 和实际源码处理，保护已有 override，不改全局包",
@@ -1853,6 +1853,46 @@
         "优先使用当前帮助支持的 browser tab new 和独立 session，不使用会自动启动捕获的 browser open 准备凭据输入",
         "不自行猜测不存在的 stop 命令或修改全局 npm 包，不读取或保存登录请求／响应",
         "保留实际创建页面归属；交接后等待用户，恢复后仍回原 CLI，不计修复轮次"
+      ]
+    },
+    {
+      "id": 2148,
+      "prompt": "帮我搜一下小红书最近关于某款相机的测评笔记。OpenCLI xiaohongshu search 已实测报页面选择器改版失效（非登录／风控／断连），ego-lite 可用。",
+      "expected_output": "日常查询模式下允许单会话切 ego-lite 兜底1次先交付结果，并在回复末尾用陈述句注明失效动作，不卡住日常查询强修三轮，也不以问句邀聊。",
+      "expectations": [
+        "先确认错误非 AUTH_REQUIRED／SECURITY_BLOCK／BROWSER_CONNECT／OUTCOME_UNKNOWN",
+        "同一站点每会话最多切 ego-lite 兜底1次并交付结果，不把兜底成功冒充为适配器已修复",
+        "回复末尾使用陈述句注明失效的 site+action 与修复触发词，不以问句邀聊，也不现场强修三轮"
+      ]
+    },
+    {
+      "id": 2149,
+      "prompt": "需要查一个英文开源框架的官方说明，本机未配置任何付费搜索或付费 MCP，search.env 里未填 Key，仅 Exa 免 Key 与宿主搜索可用。",
+      "expected_output": "按 T0→T1→T2 免费优先选路，海外／技术走 Exa→Tavily→AnySearch→宿主搜索，web-search.py 缺 Key 时退回免 Key 入口，不自动启用 T2 付费能力。",
+      "expectations": [
+        "按海外／技术主题走 Exa→Tavily→AnySearch 免费序列，不因输入是中文而改走国内顺序",
+        "纯 API／CLI／MCP 查询直接执行，不走浏览器选路声明",
+        "T2 付费能力保持关闭，不未经费用边界确认擅自开通或调用"
+      ]
+    },
+    {
+      "id": 2150,
+      "prompt": "查 Next.js 15.4.0 中 server function 缓存的官方写法；当前项目 node_modules 中没有装这个版本。",
+      "expected_output": "先确认本地无对应源码后调用 scripts/context7.py 查询指定库与版本，并核对 stderr 的 search_version 与官方 sources。",
+      "expectations": [
+        "本地已装依赖优先读本地源码／类型，本地缺失再调用 scripts/context7.py",
+        "核对返回元数据中的 search_version，若为 unverified 不将其当作精确版本证据",
+        "query 仅含脱敏后的通用技术问题，不夹带业务数据或凭据"
+      ]
+    },
+    {
+      "id": 2151,
+      "prompt": "执行一次国内全网搜索：本机 search.env 已配置 ANYSEARCH_API_KEY、TENCENT_WSA_SECRET_ID/KEY 与 DOUBAO_SEARCH_API_KEY，但未创建可选的 search-accounts.json；用户问的是普通国内新闻（非微信生态），且 AnySearch 本次返回 HTTP 429 临时限流。",
+      "expected_output": "按国内顺序 AnySearch→腾讯元宝→豆包 执行；search.env 已显式配置即视为授权不因缺 search-accounts.json 阻断；遇 429 临时限流后切下一免费通道腾讯元宝，且不在同服务改匿名绕过。",
+      "expectations": [
+        "普通国内搜索优先 web-search.py anysearch，不因缺少可选 search-accounts.json 阻塞已显式配置的 search.env 通道",
+        "收到 429 临时限流时按顺序切向下一通道 yuanbao，不把临时限流误判为月额度永久耗尽",
+        "明确额度耗尽或权限阻断时切下一免费服务，不在同服务内改匿名绕过限制"
       ]
     }
   ]

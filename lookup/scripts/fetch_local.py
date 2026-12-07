@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from email.message import Message
+import http.client
 from html.parser import HTMLParser
 from itertools import groupby
 import json
@@ -253,7 +254,7 @@ def main() -> int:
             code, message = exc.code, str(exc)
         elif isinstance(exc, urllib.error.HTTPError):
             code, message = "HTTP_ERROR", f"source returned HTTP {exc.code}"
-        elif isinstance(exc, (TimeoutError, urllib.error.URLError, OSError)):
+        elif isinstance(exc, (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError)):
             code, message = "FETCH_FAILED", "source request failed or timed out"
         else:
             code, message = "EXTRACTION_FAILED", "local extraction failed"

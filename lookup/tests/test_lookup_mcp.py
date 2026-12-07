@@ -233,5 +233,39 @@ class LookupMCPTests(unittest.TestCase):
         self.assertIn("objective",called_args)
         self.assertEqual(called_args["query"],"model context protocol")
 
+    def test_keyless_search_catches_url_less_rate_limit_and_keeps_normal_auth_articles(self):
+        import asyncio
+        import json
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock
+
+        def run_with_text(text):
+            session=MagicMock()
+            session.initialize=AsyncMock()
+            session.list_tools=AsyncMock(return_value=SimpleNamespace(tools=[SimpleNamespace(name="tavily_search")]))
+            session.call_tool=AsyncMock(return_value=SimpleNamespace(
+                isError=False, meta={}, content=[SimpleNamespace(type="text", text=text)]
+            ))
+            cm_http=MagicMock()
+            cm_http.__aenter__=AsyncMock(return_value=(None,None,None))
+            cm_http.__aexit__=AsyncMock(return_value=False)
+            cm_sess=MagicMock()
+            cm_sess.__aenter__=AsyncMock(return_value=session)
+            cm_sess.__aexit__=AsyncMock(return_value=False)
+            fake_mcp=ModuleType("mcp")
+            fake_mcp.ClientSession=MagicMock(return_value=cm_sess)
+            fake_client=ModuleType("mcp.client")
+            fake_http=ModuleType("mcp.client.streamable_http")
+            fake_http.streamablehttp_client=MagicMock(return_value=cm_http)
+            with patch.dict(sys.modules,{"mcp":fake_mcp,"mcp.client":fake_client,"mcp.client.streamable_http":fake_http}):
+                return asyncio.run(m.keyless_search("tavily","HTTP 401 unauthorized rate limit guide",2))
+
+        rate_limited = run_with_text(json.dumps({"code": "monthly_cap_reached_bonus_eligible", "auth_mode": "keyless"}))
+        self.assertFalse(rate_limited["success"])
+        self.assertEqual(rate_limited["error"], "RATE_LIMIT")
+
+        normal = run_with_text("Title: Handling HTTP 401 Unauthorized and API Rate Limit\nURL: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401\nSnippet: How to handle rate limit responses.")
+        self.assertTrue(normal["success"])
+
 if __name__=="__main__":
     unittest.main()
