@@ -2,16 +2,16 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-装了一堆搜索、抓网页和浏览器 Skill 之后，Agent 往往不是更聪明，而是入口互相抢活、动不动开浏览器吃爆 Token，或者绑定了后付费搜索 API 忘了控额度。`lookup`（v2.7.0）把联网检索、主流平台内容读取、库文档核实和浏览器验收收口成**唯一自动入口**，免费通道优先、能 CLI 绝不开浏览器、关键计费口自带服务端硬熔断。
+在本地 Agent 里装了多个搜索、抓取和浏览器 Skill 后，常见问题是入口互相抢活、动不动开一堆浏览器吃上下文，或者接了按量计费的搜索 API 忘记控额度。`lookup`（v2.7.0）把联网检索、多平台内容读取、库文档核实和浏览器验收收口成**唯一自动入口**：免费通道优先、能用接口和 CLI 就不开浏览器、后付费风险口自带服务端硬拦截。
 
-### 核心亮点
+### 核心设计
 
-- **免费优先的成本分层（`T0 → T1 → T2`）**：纯 API / CLI / MCP 查询直接执行，不走浏览器选路。内置零依赖标准库 `scripts/web-search.py`，一份 `~/.config/lookup/search.env` 统一接管 **AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily** 五通道搜索，按信源归属自动路由。
-- **腾讯元宝 WSA 实时防扣费硬门禁**：每次搜索前先调用官方只读 `GetFreeQuota`（0 消耗）核对实时免费余量，剩余 `<= 15`（`YUANBAO_FREE_QUOTA_RESERVE` 可调）或查询异常即 Fail-Closed 拒绝发起搜索，公众号检索直接切至零费用的 OpenCLI 通道（`weixin/search`），并支持 `YUANBAO_DISABLE=1` 一键禁用和 `web-search.py yuanbao-quota` 随时查询。
-- **全平台深度融合与入口守卫**：完整纳入 Agent Reach 1.6.1 主分支 `8d9ecc1`（126 个来源文件、14 个原生渠道、40 个动作、15 类 CLI）与 OpenCLI 源码基线 2.0.2（170 站点、1,223 条站点命令、66 条内置命令及全部 5 套 Skill），托管入口 `scripts/opencli-run.mjs` 已兼容并验证至 2.0.3，同时把竞争 Skill 留在自动发现目录之外避免多入口打架。
-- **ego 原生加速与字段裁剪**：`xiaohongshu note` 和 `bilibili subtitle` 支持同入口 ego 原生执行加速，配合 `--lookup-fields` 仅返回任务所需字段，省去冗余上下文。
-- **日常不卡死，维护才深修**：目标网站改版导致适配器失效（排除断连、登录、风控）时，日常查询允许单会话切 `ego-lite` 兜底 1 次先交付结果，并在末尾用陈述句注明失效动作；仅在明确进入维护修复模式时执行最多 3 轮修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。需要登录时在原绑定 `ego-lite` 交接人工操作，验证码与风控期间暂停自动抓取（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
-- **本地 Skill + 统一只读 MCP + 370 项离线回归**：除本地 Agent 直接调用外，可一键启动 9 工具白名单只读 MCP Server；仓库内置 370 项离线单元测试、`scripts/selftest.sh` 一键自检，以及 `lookup update` / `lookup upgrade` 托管升级与定制补丁比对合并。
+- **免费优先分层（`T0 → T1 → T2`）**：纯 API / CLI / MCP 查询直接执行，不走浏览器选路。内置零依赖标准库 `scripts/web-search.py`，一份 `~/.config/lookup/search.env` 统一接管 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五通道搜索，按信源归属自动路由。
+- **腾讯元宝 WSA 实时余量拦截**：每次搜索前先调用官方只读 `GetFreeQuota`（0 消耗）核对实时免费余量，剩余 `<= 15`（`YUANBAO_FREE_QUOTA_RESERVE` 可调）或查询异常即 Fail-Closed 拒绝发起搜索，公众号检索直接转走零费用的 OpenCLI 通道（`weixin/search`），并支持 `YUANBAO_DISABLE=1` 一键禁用和 `web-search.py yuanbao-quota` 随时查询。
+- **多平台融合与入口守卫**：完整纳入 Agent Reach 1.6.1 主分支 `8d9ecc1`（126 个来源文件、14 个原生渠道、40 个动作、15 类 CLI）与 OpenCLI 源码基线 2.0.2（170 站点、1,223 条站点命令、66 条内置命令及全部 5 套 Skill），托管入口 `scripts/opencli-run.mjs` 已兼容并验证至 2.0.3，同时把竞争 Skill 留在自动发现目录之外避免入口冲突。
+- **ego 原生执行与字段裁剪**：`xiaohongshu note` 和 `bilibili subtitle` 支持同入口 ego 原生执行，配合 `--lookup-fields` 仅返回任务所需字段，减少多余上下文。
+- **日常查资料与维护修复分离**：目标网站改版导致适配器失效（排除断连、登录、风控）时，日常查询允许单会话切 `ego-lite` 兜底 1 次先把结果交付出来，并在末尾用陈述句注明失效动作；仅在明确进入维护修复模式时执行最多 3 轮修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。需要登录时在原绑定 `ego-lite` 交接人工操作，验证码与风控期间暂停自动抓取（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
+- **本地 Skill、只读 MCP 与 370 项离线回归**：除本地 Agent 直接调用外，可启动 9 工具白名单只读 MCP Server；仓库内置 370 项离线单元测试、`scripts/selftest.sh` 一键自检，以及 `lookup update` / `lookup upgrade` 托管升级与定制补丁比对合并。
 
 > 浏览器选路规则：本地 UI 开发与验收优先使用当前桌面客户端内置浏览器面板，无可用面板或能力不足时用 `ego-lite`；其他确需浏览器的任务统一按 [浏览器选路「操作前选路」](references/浏览器选路.md#操作前选路) 核实后走 `ego-lite`，不可用时报告阻塞，不切 Chrome 或其他浏览器。完整能力见 [Agent Reach 融合](references/Agent-Reach融合.md) 与 [OpenCLI 融合](references/OpenCLI融合.md)，选路见 [任务选路](references/任务选路.md)。
 
