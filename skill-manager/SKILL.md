@@ -1,7 +1,7 @@
 ---
 name: skill-manager
 description: "管理已安装 Skills：盘点、溯源、更新、启停、删除、定版与自检；统一发起已接入工具更新。内容编写走 skill-creator。"
-when_to_use: "列出已安装 Skill、查 Skill 来源、检查 Skill 更新、合并上游 Skill、启用或禁用 Skill、删除 Skill、冻结版本、Skill 安装状态自检、update skills、更新 ego-lite、更新 ego-browser、更新 lark-cli、更新 OpenCLI、更新 Agent Reach"
+when_to_use: "列出已安装 Skill、查 Skill 来源、检查 Skill 更新、更新 Skill、更新 lookup、合并上游 Skill、启用或禁用 Skill、删除 Skill、冻结版本、Skill 安装状态自检、update skills、更新 ego-lite、更新 ego-browser、更新 lark-cli、更新 OpenCLI、更新 Agent Reach"
 dispatch_intent: "已安装 Skills 的盘点、溯源、完整上游合并更新、启停、删除、定版与自检；已接入工具更新按所属维护器委派，验收定制、配置及发现入口；Skill 内容编写交给 skill-creator。"
 license: MIT
 metadata:
