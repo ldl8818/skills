@@ -4,7 +4,7 @@
 
 公开发布在 `github.com/ldl8818/skills` 的可复用 AI Agent Skills 仓库，按独立 Skill 分发，面向所有本地 AI Agent 共用（`CLAUDE.md` 单跳软链指向本文件）。
 
-- 维护现役自管与融合 Skills（`check`、`push`、`ui`、`write`、`neat-freak`、`lookup`、`skill-manager`、`video-downloader`、`luobo-ppt`）。
+- 维护自管、上游融合和跟随上游的 Skills，现役清单见 `README.md`。
 - 维护自管／冻结／退役 Skill 的结构校验、上游对账及残留清理工具。
 
 ## 核心目录结构
@@ -15,7 +15,8 @@ skills/
 ├── push/               # 提交前三维风险分档审查、修复、验证与精确推送（source: local）
 ├── ui/                 # 产品 UI 创建与截图视觉精修（source: local）
 ├── write/              # 中英文文案起草与去 AI 味（source: local）
-├── neat-freak/         # 项目收尾与文档／运行态对账（source: local）
+├── neat-freak/         # 项目收尾与文档／运行态对账（自管，按需合并上游）
+├── agent-cast/         # 本机多 Agent 协作（跟随上游）
 ├── lookup/             # 联网检索、主流平台内容与浏览器统一入口
 ├── skill-manager/      # Skill 生命周期管理、冻结校验与退役清理脚本
 ├── video-downloader/   # 视频下载与多模态逐字稿预处理（跟随上游）
@@ -36,6 +37,7 @@ skills/
   - 独立 Skill 的 frontmatter 同时维护 `when_to_use` 与 `dispatch_intent`；上游已有字段完整保留原文，本地触发词仅在合适条目间增补并分别核对。
   - 技能名称 `lookup` 在标题、说明及中文文案中统一小写；代码标识符与引用原文保持原格式。
 - **冻结与自管 Skill 维护**：更新第三方或 `update_policy: frozen` Skill 时，按完整上游快照与本地差异合并，保留许可与来源信息，不以摘录、升版或测试通过代替完整性验收。
+- **`neat-freak` 上游维护**：保持自管策略。按需合并 Khazix `main`，用 `audit_upstream.py --repo . --skill neat-freak --upstream <上游检出目录>` 对账，保留轻量收尾、授权范围和部署证据判定。
 - **改动验收分层**：代码、Hook 或路由变更须跑对应单测与定向场景验证；安装／迁移路径须在干净 HOME 实跑受影响流程；纯文档变更须完成公开红线扫描、相对链接核对与 `CLAUDE.md` 软链检查。
 
 ## 项目红线

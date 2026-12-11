@@ -70,18 +70,19 @@ bash ~/.agents/skills/lookup/scripts/selftest.sh
 
 ## 仓库里还有哪些顺手的 Skills
 
-除了 [`lookup`](lookup/)，这里还有 8 个我平时写代码、写文章、做页面和收尾天天在用的独立 Skill：
+除了 [`lookup`](lookup/)，这里还收录了写代码、写文章、做页面、收尾和多 Agent 协作的独立 Skills。
 
 | Skill | 维护方式 | 解决什么日常问题 |
 | --- | --- | --- |
 | [`lookup`](lookup/) | 上游融合 | 联网搜索、公众号 / 小红书 / X / YouTube / B站 / 抖音读取、库文档与浏览器统一入口 |
 | [`check`](check/) | 自管（`source: local`） | 写完代码先过一遍风险分级审查，小改动快审，复杂变更按需接入 Alibaba OCR（见 [深入审查](check/references/深入审查.md) 与 [接入说明](check/references/open-code-review.md)） |
 | [`push`](push/) | 自管（`source: local`） | 一句 `push` 串完提交前审查、修小缺陷、跑定向测试、精确提交和普通推送，不误提无关文件 |
-| [`neat-freak`](neat-freak/) | 自管（`source: local`） | 专治 Agent 改完代码就「失忆」：收尾时把代码、文档、规则和运行状态一次对账同步 |
+| [`neat-freak`](neat-freak/) | 自管，按需合并 [Khazix 上游](https://github.com/KKKKhazix/khazix-skills/tree/main/neat-freak) | 收尾时核对代码、运行态、文档和规则，按授权处理记忆和临时产物，区分本地验证、部署和线上验收 |
 | [`write`](write/) | 自管（`source: local`） | 写文章、技术说明和发布文案时去掉 AI 腔、保留人话质感，自带标点检查脚本 |
 | [`ui`](ui/) | 自管（`source: local`） | 做页面和改版时避开千篇一律的 AI 模板脸，强调截图落地后的真实视觉验收 |
 | [`skill-manager`](skill-manager/) | 自管 | 统一管自己装的所有 Skills：盘点、查来源、查更新、启停、定版和自检 |
 | [`video-downloader`](video-downloader/) | 跟随上游 | 把抖音、B站、YouTube、小红书等视频拆成字幕、逐字稿和关键帧素材（来源 `kangarooking/kangarooking-skills`） |
+| [`agent-cast`](agent-cast/) | 跟随上游 | 调用本机的其他 AI 助手独立出方案、评审、派工或回答问题（来源 `KKKKhazix/khazix-skills`） |
 | [`luobo-ppt`](luobo-ppt/) | 本地定制冻结 | 直接生成和美化原生可编辑 PPT，支持自定义模板与原生图表 |
 
 > `health`、`hunt` 与 `think` 已从现役主干退役（历史标签仍保留）；`check`、`ui`、`write`、`neat-freak` 保留原 MIT 许可（`check` 另保留 Alibaba 接入材料的 Apache-2.0 许可）。冻结版上游合并规范见 [冻结版本维护](skill-manager/references/冻结版本维护.md)。
@@ -111,7 +112,7 @@ python3 -B skill-manager/scripts/cleanup_retired_skills.py --install
 | --- | --- |
 | lookup | [lookup-v2.7.0](https://github.com/ldl8818/skills/archive/refs/tags/lookup-v2.7.0.zip) |
 | check | [check-v6.1.0](https://github.com/ldl8818/skills/archive/refs/tags/check-v6.1.0.zip) |
-| neat-freak | [neat-freak-v3.1.0](https://github.com/ldl8818/skills/archive/refs/tags/neat-freak-v3.1.0.zip) |
+| neat-freak | [neat-freak-v3.1.0](https://github.com/ldl8818/skills/archive/refs/tags/neat-freak-v3.1.0.zip)（历史快照） |
 | write | [write-v4.2.0](https://github.com/ldl8818/skills/archive/refs/tags/write-v4.2.0.zip) |
 | ui | [ui-v4.1.0](https://github.com/ldl8818/skills/archive/refs/tags/ui-v4.1.0.zip) |
 | skill-manager | [skill-manager-v2.10.0](https://github.com/ldl8818/skills/archive/refs/tags/skill-manager-v2.10.0.zip) |

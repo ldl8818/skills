@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 9 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.0.0、`luobo-ppt` 1.1.0、`lookup` 2.7.0、`skill-manager` 2.11.1、`video-downloader`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.7.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -22,6 +22,7 @@
 
 ## 最近完成
 
+- 2026-12-11 15:50：`neat-freak` 4.1.0 合并 Khazix `main@d7d6b2b`，6 个上游安装文件已对账。Mac Mini 通过盘点脚本隔离实测、25 项定向单测与 Codex 加载检查；新会话自然触发待验。
 - 2026-12-04 19:41：修复 lookup 入口守卫空跑：`install-guard` 的 `WatchPaths` 只取已存在的 `<客户端>/skills` 与 Ego 目录，去掉回退监听客户端根目录（`~/.gemini/antigravity` 等状态目录持续写入，实测守卫 30 分钟被拉起 93 次并带动系统后台项频繁登记）；新增每小时 `StartInterval` 兜底扫描，解释器固定为 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不再解析到版本化 Cellar 路径）。`test_entrypoints.py` 22 项通过，Mac Mini 已重跑 `install-guard` 部署，加载后 2 分钟观察期内未再触发（长期频率待观察）。
 - 2026-12-03 22:18：定版并落地跨客户端自管 `push` Skill（`push/` 1.1.0，`source: local`，67 行自包含正文 + 异常才读的 `references/异常处置.md`）：引入静态降噪、爆炸半径+语义风险三档（T0/T1/T2）、T2 语义分组自决与可选零成本本地 `ocr delegate rule`、防循环／防假绿／防混推／1.5x 熔断门禁；彻底删除 `commands/` 目录；同步升级本机 Alibaba OpenCodeReview 至 `v1.14.8` 并更新 `check` 适配器基线。
 - 2026-12-01 02:04：清除已退役 Skill 的孤儿 CI 工作流、历史版本标签、`README.md` 下载链接与 `.gitignore`／代码注释残留，不留档。
