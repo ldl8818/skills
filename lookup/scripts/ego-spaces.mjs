@@ -9,6 +9,8 @@ import { promisify } from 'node:util'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { egoCommand } from './upstream-client.mjs'
 
 const pExecFile = promisify(execFile)
 const localBin = path.join(os.homedir(), '.local', 'bin', 'ego-browser')
@@ -24,12 +26,13 @@ async function running() {
   } catch { return false }
 }
 
-async function list() {
+export async function listSpaces(commandLine = egoCommand(egoBin)) {
   if (!(await running())) throw new Error('EGO_NOT_RUNNING: start ego lite explicitly before listing spaces')
-  const request = pExecFile(egoBin, ['nodejs'], {
+  const request = pExecFile(...commandLine, {
     timeout: 20000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   })
   // v2 lists spaces without resuming, claiming, or taking over any space.
+  request.child.stdin.on('error', () => {})
   request.child.stdin.end('console.log("@@LOOKUP_SPACES@@" + JSON.stringify(await listTaskSpaces()))')
   const { stdout, stderr } = await request
   const marker = '@@LOOKUP_SPACES@@'
@@ -53,7 +56,7 @@ async function list() {
   }
 }
 
-try {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   switch (command) {
     case 'hook-stop':
     case 'hook-session-start':
@@ -62,7 +65,7 @@ try {
       break
     case 'list':
       if (args.length) throw new Error('Usage: ego-spaces.mjs list')
-      console.log(JSON.stringify(await list(), null, 2))
+      console.log(JSON.stringify(await listSpaces(), null, 2))
       break
     case 'close':
     case 'keep':

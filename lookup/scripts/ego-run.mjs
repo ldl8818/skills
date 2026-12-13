@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkUpdates, reportUpdates } from './upstream-client.mjs';
+import { checkUpdates, egoCommand, reportUpdates } from './upstream-client.mjs';
 import { realHomeEnv, realHomeFallback } from './opencli-profile.mjs';
 
 const localBin = resolve(homedir(), '.local/bin/ego-browser');
@@ -32,9 +32,10 @@ const result = ${action === 'run'
     : 'await finishOwnedTask(api, options)'};
 console.log(${JSON.stringify(marker)} + JSON.stringify(result));`;
   const bin = process.env.EGO_BROWSER_BIN || (existsSync(localBin) ? localBin : useFallback ? fallbackBin : 'ego-browser');
-  const request = promisify(execFile)(bin, ['nodejs'], {
+  const request = promisify(execFile)(...egoCommand(bin), {
     env: runtimeEnv, timeout: 60000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   });
+  request.child.stdin.on('error', () => {}); // Child exit is reported by execFile.
   request.child.stdin.end(script);
   const { stdout, stderr } = await request;
   const line = (stdout + '\n' + stderr).split('\n').map(value => value.trim())

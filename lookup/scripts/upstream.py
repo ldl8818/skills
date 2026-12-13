@@ -70,18 +70,24 @@ def state_root():
     base = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
     if not base.is_absolute():
         raise MaintenanceError('STATE_PATH_NOT_ABSOLUTE')
+    if (base / 'lookup').is_symlink():
+        raise MaintenanceError('STATE_SYMLINK_REJECTED')
     return base / 'lookup/upstream'
 
 
 class Store:
-    def __init__(self, root=None):
+    def __init__(self, root=None, *, readonly=False):
         self.root = Path(root) if root is not None else state_root()
         if self.root.is_symlink():
             raise MaintenanceError('STATE_SYMLINK_REJECTED')
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not readonly:
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        elif not self.root.exists():
+            return
         if hasattr(os, 'getuid') and self.root.stat().st_uid != os.getuid():
             raise MaintenanceError('STATE_OWNER_MISMATCH')
-        self.root.chmod(0o700)
+        if not readonly:
+            self.root.chmod(0o700)
 
     def read(self, name):
         path = self.root / name
@@ -113,6 +119,12 @@ class Store:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, self.root / name)
+            if os.name == 'posix':
+                directory = os.open(self.root, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
@@ -122,7 +134,8 @@ class Store:
         if fcntl is None:
             raise MaintenanceError('LOCK_PLATFORM_UNSUPPORTED')
         path = self.root / (name + '.lock')
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        mode = os.O_RDONLY if shared and path.exists() else os.O_RDWR | os.O_CREAT
+        fd = os.open(path, mode | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
             try:
@@ -1498,15 +1511,24 @@ def rollback(store):
         return {'status': 'rolled_back', 'current': current['current']}
 
 
-def use(store, expected, args, native=False):
+def use(store, expected, args, native=False, node=None):
     with store.lock('usage', shared=True):
         binary = resolve_opencli(store)
         if not binary or Path(binary).resolve() != Path(expected).resolve():
             raise MaintenanceError('EXECUTABLE_CHANGED_BEFORE_DISPATCH')
-        if native:
-            node = shutil.which('node')
+        # A profile or alias may have changed during version checks or while
+        # waiting for exclusive maintenance. Validate again under the lease.
+        profile = os.environ.get('OPENCLI_PROFILE')
+        if native or profile:
+            node = node or shutil.which('node')
             if not node:
                 raise MaintenanceError('NODE_UNAVAILABLE')
+        if profile:
+            selector = ROOT / 'scripts/opencli-profile.mjs'
+            check = subprocess.run([node, selector], capture_output=True, timeout=5)
+            if check.returncode or json.loads(check.stdout).get('profile') != profile:
+                raise MaintenanceError('OPENCLI_PROFILE_REJECTED')
+        if native:
             return owned_process.call([node, str(ROOT / 'scripts/opencli-dispatch.mjs'), binary, *args])
         return owned_process.call([binary, *args])
 
@@ -1621,9 +1643,11 @@ def main(argv=None, human=False):
     item.add_argument('--scope')
     item.add_argument('--source', help='Verified original upstream URL for a recovered baseline')
     sub.add_parser('resolve')
+    sub.add_parser('ego-use').add_argument('binary')
     for name in ('use', 'native-use'):
         item = sub.add_parser(name)
         item.add_argument('--expected', required=True)
+        item.add_argument('--node')
         item.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.action == 'update' and args.self_only and (args.dependency or args.auto or args.retry):
@@ -1632,7 +1656,8 @@ def main(argv=None, human=False):
         parser.error('--background and --current require a dependency')
     try:
         try:
-            store = Store()
+            store = Store(readonly=args.action in ('resolve', 'use', 'native-use', 'ego-use')
+                          and (state_root() / 'usage.lock').exists())
         except (MaintenanceError, OSError):
             # A first-use reminder cache failure must not disable the original
             # CLI. Existing managed state still requires explicit inspection.
@@ -1650,9 +1675,14 @@ def main(argv=None, human=False):
             print('正在更新' + (' ' if scope[0].isascii() else '') + scope + '。', file=sys.stderr)
             if not getattr(args, 'self_only', False) and args.dependency in (None, 'ego-browser') and not args.auto:
                 print('Ego 原生升级可能重启浏览器或等待界面确认。', file=sys.stderr)
+        if args.action == 'ego-use':
+            # Keep the same PID and stdin. The CLI holds the lease until exit.
+            with store.lock('usage', shared=True) as fd:
+                os.set_inheritable(fd, True)
+                os.execvp(args.binary, [args.binary, 'nodejs'])
         if args.action in ('use', 'native-use'):
             return use(store, args.expected, args.args[1:] if args.args[:1] == ['--'] else args.args,
-                       native=args.action == 'native-use')
+                       native=args.action == 'native-use', node=args.node)
         if args.action == 'resolve':
             result = {'binary': resolve_opencli(store), 'supervised': fcntl is not None}
         elif args.action == 'check':

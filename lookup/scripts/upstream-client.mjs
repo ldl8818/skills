@@ -21,11 +21,19 @@ function inspect(args, env = process.env) {
 export function opencliExecutable(env = process.env) {
   const result = inspect(['resolve'], env);
   if (result?.error) throw new Error(result.error);
+  if (process.platform === 'darwin' && (!result?.binary || result.supervised === false)) {
+    throw new Error('OPENCLI_USAGE_LOCK_UNAVAILABLE');
+  }
   return result?.binary ? { binary: result.binary, supervised: result.supervised !== false } : { binary: 'opencli', supervised: false };
+}
+export function egoCommand(binary) {
+  return process.platform === 'darwin'
+    ? [python, ['-B', helper, 'ego-use', binary]]
+    : [binary, ['nodejs']];
 }
 export function supervisedCommand(selected, args, native = false) {
   return selected.supervised
-    ? [python, [helper, native ? 'native-use' : 'use', '--expected', selected.binary, '--', ...args]]
+    ? [python, [helper, native ? 'native-use' : 'use', '--expected', selected.binary, '--node', process.execPath, '--', ...args]]
     : native ? [process.execPath, [fileURLToPath(new URL('./opencli-dispatch.mjs', import.meta.url)), selected.binary, ...args]] : [selected.binary, args];
 }
 export function checkUpdates(dependency, current, env = process.env) {

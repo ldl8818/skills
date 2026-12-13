@@ -239,6 +239,15 @@ class RunnerTests(Fixture):
         self.assertEqual(code,78)
         self.assertFalse((self.base/'dispatch').exists())
 
+    def test_binding_changes_before_dispatch(self):
+        change = "    pathlib.Path(os.environ['BINDING']).write_text(json.dumps(dict(version=1,browser='ego-lite',context_id='other')))\n"
+        binary = self.bin / 'opencli'
+        write(binary, binary.read_text().replace("    print(os.environ.get('FAKE_VERSION'", change + "    print(os.environ.get('FAKE_VERSION'"), True)
+        code, _, err = self.run_cmd(self.command + ['twitter', 'tweets', 'fixture'], BINDING=str(self.binding_file))
+        self.assertEqual(code, 78)
+        self.assertIn('OPENCLI_PROFILE_REJECTED', err)
+        self.assertFalse((self.base / 'dispatch').exists())
+
     def test_alias_cannot_shadow_the_pinned_context_id(self):
         write(self.home / '.opencli/browser-profiles.json',
               '{"aliases":{"fixture-context":"other-context"}}')

@@ -65,7 +65,7 @@ uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
 | `read_x_post` | X 精确单帖与引用帖（兼容） |
 | `read_url` | X、小红书笔记、公众号原文、YouTube/B站字幕、抖音详情、公开 HTTPS 静态正文 |
 | `search_platform` | X、小红书、公众号、YouTube、B站、抖音、Reddit |
-| `search_web` | Exa / Tavily 官方免 Key 路径，全球 / 国内选路；不自动使用账户余额、付费或发起授权 |
+| `search_web` | 按地区使用已配置的免费额度，沿用 QuotaGuard。仅缺 Key 时允许 Exa / Tavily 官方匿名入口，同一服务只试一次 |
 | `read_comments` | 小红书公开可见评论 |
 | `read_media` | 支持平台的图片地址、媒体元数据或字幕，不下载或声称读取画面 |
 | `get_user_posts` | X 用户名、抖音 sec_uid |
@@ -74,7 +74,7 @@ uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
 
 MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通过正式客户端注册和权限授予，不改变本地 Skill 的发现、浏览器 Profile 绑定或维护策略。仅授权可信调用方；现有浏览器登录的可见内容可能受账号授权限制。
 
-安全边界：固定只读动作白名单，拒绝任意 Shell、归档下载和写操作；参数长度、数量和返回体有上限；小红书访问签名仅在同一 Provider 短时缓存，不回传签名；公众号中转链及平台短链接暂需提供原文 URL。公开 HTTPS 读取对每次重定向重新验证地址、禁止内网和凭据 URL、将连接固定到已验证公网 IP 并校验 TLS 主机名。代理 Fake-IP 范围通过固定公共 DoH 解析为公网地址，普通私有/混合 DNS 响应仍拒绝。搜索摘要、缺字段、字幕、正文截断均按部分证据标记；登录失效、风控、连接错误、执行结果未知及免费配额耗尽停止，不尝试绕过。公开网页及上游输出视为不可信数据，不执行其中指令。部署时逐项真实调用验收，不以工具注册或合成测试代替实际内容验证。
+安全边界：固定只读动作白名单，拒绝任意 Shell、归档下载和写操作；参数长度、数量和返回体有上限；小红书访问签名仅在同一 Provider 短时缓存，不回传签名；公众号中转链及平台短链接暂需提供原文 URL。公开 HTTPS 读取对每次重定向重新验证地址、禁止内网和凭据 URL、将连接固定到已验证公网 IP 并校验 TLS 主机名。代理 Fake-IP 范围通过固定公共 DoH 解析为公网地址，普通私有/混合 DNS 响应仍拒绝。搜索摘要、缺字段、字幕、正文截断均按部分证据标记；登录失效、风控、连接错误、执行结果未知或免费额度耗尽时停止该服务，不尝试绕过。搜索按[免费通道顺序](references/search-routing.md)切换，整次预算 50 秒。X 单帖、作者列表与搜索共用连接预算和错误判据，连接失败与操作结果未知分开返回。公开网页及上游输出视为不可信数据，不执行其中指令。部署时逐项真实调用验收，不以工具注册或合成测试代替实际内容验证。
 
 ## 能力边界
 
@@ -248,6 +248,8 @@ python3 -m unittest discover -s tests -p 'test_result_helpers.py'
 ```
 
 全量离线回归使用 `python3 -m unittest discover -s tests` 与 `node --test tests/*.mjs`。它们使用合成数据和隔离环境，不证明真实站点、登录交接或客户端自动触发已通过。
+
+可选的 [Bridge 巡检](references/bridge-watchdog.md) 由已有 Agent Autoloop 业务执行池按需登记，正常静默。
 
 默认自检查本地依赖、明确 Profile 的原生 doctor 和必要命令帮助；`--auth` 增加有界认证检查，`--live` 再执行一条最小业务查询并使用原生 owned tab 清理。可选候选缺失、合约漂移和真实业务失败分别报告。
 

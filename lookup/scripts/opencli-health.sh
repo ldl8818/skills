@@ -2,7 +2,7 @@
 # Native doctor owns connection probing/startup; this facade validates its report.
 set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 - "$SELF_DIR" <<'PY'
+exec python3 -B - "$SELF_DIR" "${1:-}" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,14 @@ try:
     # A Bridge diagnostic cannot qualify a separately selected CDP transport.
     if context['transport'] == 'cdp':
         emit('not_applicable', 'validate_selected_transport')
+    if sys.argv[2] == '--status-only':
+        # The native doctor can replace a stale shared daemon. Never call it
+        # from unattended checks, even if the passive probe is inconclusive.
+        sys.path.insert(0, sys.argv[1])
+        from bridge_status import inspect_bridge
+        context['scope'] = 'bridge_status'
+        state, activity = inspect_bridge(context)
+        emit(state, 'inspect_connection_evidence', activity=activity)
     run = subprocess.run(['node', str(Path(sys.argv[1]) / 'opencli-run.mjs'), 'doctor'],
                          capture_output=True, text=True)
     if run.stderr:

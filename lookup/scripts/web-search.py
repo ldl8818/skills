@@ -1195,7 +1195,7 @@ def main(argv: list[str] | None = None) -> int:
             error={"code": exc.code, "message": str(exc)},
         )
         return 1
-    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError):
+    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         emit_status(
             service=args.service,
             status="error",
@@ -1203,7 +1203,8 @@ def main(argv: list[str] | None = None) -> int:
             key_source=key_source,
             fetched_at=fetched_at,
             truncated=False,
-            error={"code": "REQUEST_FAILED", "message": f"{args.service} request failed or timed out"},
+            error={"code": "REQUEST_FAILED" if _is_preconnect_error(exc) else "OUTCOME_UNKNOWN",
+                   "message": f"{args.service} request failed or timed out"},
         )
         return 1
 
