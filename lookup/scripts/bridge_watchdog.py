@@ -65,6 +65,10 @@ function run(args) {
     const app = apps[0]
     if (ObjC.unwrap(app.bundleURL.path) !== args[0] || app.terminated || !app.finishedLaunching)
         return 'unknown'
+    if (args.length === 2 && args[1] === 'hide') {
+        if (!app.hidden) app.hide
+        return app.hidden ? 'hidden' : 'visible'
+    }
     if (app.active || front === app.processIdentifier || !app.hidden) return 'foreground'
     const id = String(app.processIdentifier)
     if (args.length === 1) return id
@@ -96,15 +100,16 @@ def idle():
         return "unknown"
     app = identity[0]
     pid = application(app)
-    if not pid.isdecimal() or int(pid) <= 0:
+    absent = pid == "absent"
+    if not absent and (not pid.isdecimal() or int(pid) <= 0):
         return "foreground" if pid == "foreground" else "unknown"
     # Do not reopen a process with custom profile, server or launch arguments.
-    if output(["/bin/ps", "-ww", "-p", pid, "-o", "command="]) != str(app / "Contents/MacOS/ego lite"):
+    if not absent and output(["/bin/ps", "-ww", "-p", pid, "-o", "command="]) != str(app / "Contents/MacOS/ego lite"):
         return "unknown"
     # Only process names for other applications. Never collect their argv.
     processes = output(["/bin/ps", "-axww", "-o", "comm="]).splitlines()
     names = [Path(line.strip()).name for line in processes]
-    if names.count("ego lite") != 1:
+    if names.count("ego lite") != (0 if absent else 1):
         return "unknown"
     if "ego-browser" in names:
         return "busy"
@@ -119,6 +124,8 @@ def idle():
                 lease = json.loads((entry / "lease.json").read_text())
                 if lease.get("state") not in ("closed", "recovered_closed"):
                     return "user_control" if lease.get("state") == "user_control" else "busy"
+    if absent:
+        return app, None, identity
     # Already holding the exclusive lease. Call the same read-only diagnostic
     # with the verified executable, without trying to lock ourselves out.
     script = (f'import {{listSpaces}} from {json.dumps((HERE / "ego-spaces.mjs").as_uri())};'
@@ -126,35 +133,49 @@ def idle():
     result = json.loads(output(["node", "--input-type=module", "-e", script], timeout=24))
     if result.get("mode") != "diagnostic" or not isinstance(result.get("spaces"), list):
         return "unknown"
-    if any(s.get("ownership") in ("user", "agentDelegatedToUser") for s in result["spaces"]):
+    spaces = [s for s in result["spaces"] if s.get("defaultBlank") is not True]
+    if any(s.get("ownership") in ("user", "agentDelegatedToUser") for s in spaces):
         return "user_control"
-    if result["spaces"]:
+    if spaces:
         return "busy"
     return app, pid, identity
 
 
+def hide_launched(app):
+    try:
+        return application(app, "hide") == "hidden"
+    except ERRORS:
+        return False
+
+
 def restart(target, key):
     app, pid, identity = target
-    if installation() != identity or application(app, pid) != "requested":
-        return False
-    for _ in range(20):
-        time.sleep(1)
-        current = application(app)
-        if current == "absent":
-            break
-        if current != pid:
+    if pid is not None:
+        if installation() != identity or application(app, pid) != "requested":
             return False
-    else:
-        return False
+        for _ in range(20):
+            time.sleep(1)
+            current = application(app)
+            if current == "absent":
+                break
+            if current != pid:
+                return False
+        else:
+            return False
     # Never open a different installation, or create a second instance.
     if (probe() != (DOWN, key, "idle") or installation() != identity
             or application(app) != "absent"):
         return False
-    output(["/usr/bin/open", "-g", str(app)], timeout=10)
+    output(["/usr/bin/open", "-g", "-j", str(app)], timeout=10)
+    hidden = False
     for _ in range(12):
         time.sleep(2)
+        if not hidden:
+            hidden = hide_launched(app)
         health, binding, _ = probe()
         if health == "ready" and binding == key:
+            if not hidden:
+                hide_launched(app)
             return True
         if health != DOWN or binding != key:
             break
@@ -172,6 +193,14 @@ def receipt(reason, circuit=False):
         "storage": "无法读写巡检状态，已停止处置。请检查账本和目录权限。",
         "recovery_failed": "无法确认原应用已恢复连接，请检查原实例。",
         "interrupted": "上次恢复被中断，请先核实原实例。",
+        "status_unavailable": "无法读取本机 OpenCLI Bridge 状态，请检查共享 daemon。",
+        "changed": "复检期间应用或连接状态发生变化，本次已跳过恢复。",
+        "unconfirmed_schedule": "未确认有效定时轮次，本次未执行恢复。",
+        "profile_rejected": "原绑定配置无效或冲突，请核对本机绑定。",
+        "opencli_missing": "未找到可用的 OpenCLI 入口，请检查本机安装。",
+        "unsupported_version": "当前 OpenCLI 版本不在受支持范围，已停止自动恢复。",
+        "access_denied": "巡检无权访问本机配置或状态，请检查权限。",
+        "not_applicable": "当前已切换为非 Bridge 传输模式，不适用自动恢复。",
     }.get(reason, "无法确认原绑定的连接或安全空闲状态，请检查本机巡检记录。")
     status = "恢复已熔断" if circuit else "未自动恢复"
     if circuit:

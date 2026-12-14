@@ -26,6 +26,22 @@ async function running() {
   } catch { return false }
 }
 
+const BLANK_TAB_TITLES = new Set(['', '新标签页', 'New Tab', 'about:blank'])
+
+function isDefaultBlankSpace(space) {
+  const id = space.spaceId ?? space.id
+  const titles = space.recentTabTitles
+  return id === 0
+    && (space.name ?? '') === ''
+    && (space.taskId ?? '') === ''
+    && space.pinned === false
+    && space.createdBy === 'user'
+    && space.ownership === 'user'
+    && Array.isArray(titles)
+    && titles.length <= 1
+    && titles.every(title => typeof title === 'string' && BLANK_TAB_TITLES.has(title.trim()))
+}
+
 export async function listSpaces(commandLine = egoCommand(egoBin)) {
   if (!(await running())) throw new Error('EGO_NOT_RUNNING: start ego lite explicitly before listing spaces')
   const request = pExecFile(...commandLine, {
@@ -50,6 +66,7 @@ export async function listSpaces(commandLine = egoCommand(egoBin)) {
       id: space.spaceId ?? space.id,
       name: space.name ?? '',
       ownership: space.ownership ?? 'unknown',
+      defaultBlank: isDefaultBlankSpace(space),
       sessionOwnership: 'unknown',
       cleanupEligible: false,
     })),

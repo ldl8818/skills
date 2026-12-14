@@ -560,6 +560,23 @@ print('@@LOOKUP_SPACES@@'+json.dumps([
         self.assertEqual((self.base / 'ego-script').read_text(),
                          'console.log("@@LOOKUP_SPACES@@" + JSON.stringify(await listTaskSpaces()))')
 
+    def test_default_blank_space_classification(self):
+        write(self.home / '.local/bin/ego-browser', '#!' + sys.executable + """
+import json
+print('@@LOOKUP_SPACES@@' + json.dumps([
+    {'id': 0, 'name': '', 'taskId': '', 'pinned': False, 'createdBy': 'user', 'ownership': 'user', 'recentTabTitles': ['新标签页']},
+    {'id': 0, 'name': '', 'taskId': '', 'pinned': False, 'createdBy': 'user', 'ownership': 'user', 'recentTabTitles': ['小红书']},
+    {'id': 0, 'name': '', 'taskId': '', 'pinned': False, 'createdBy': 'user', 'ownership': 'user', 'recentTabTitles': ['新标签页', 'New Tab']},
+    {'id': 0, 'name': '', 'taskId': '', 'pinned': True, 'createdBy': 'user', 'ownership': 'user', 'recentTabTitles': ['新标签页']},
+    {'id': 1, 'name': '', 'taskId': '', 'pinned': False, 'createdBy': 'user', 'ownership': 'user', 'recentTabTitles': ['新标签页']},
+]))
+""", True)
+        code, out, err = self.run_cmd(self.command + ['list'])
+        self.assertEqual((code, err), (0, ''))
+        self.assertNotIn('小红书', out)
+        spaces = json.loads(out)['spaces']
+        self.assertEqual([space['defaultBlank'] for space in spaces], [True, False, False, False, False])
+
     def test_browser_presence_check_is_bounded(self):
         started = time.monotonic()
         code, _, _ = self.run_cmd(self.command + ['list'], timeout=4, FAKE_PGREP_HANG='1')

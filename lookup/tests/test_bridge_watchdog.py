@@ -276,6 +276,22 @@ with (pathlib.Path.home()/".local/state/lookup/upstream/usage.lock").open("rb") 
                     self.assertEqual(w.idle(), reason)
                 output.side_effect = [str(exe), str(exe), '{"mode":"diagnostic","spaces":[]}']
                 self.assertEqual(w.idle(), (app, "42", identity))
+                output.side_effect = [str(exe), str(exe), json.dumps(dict(mode="diagnostic", spaces=[dict(id=0, name="", ownership="user", defaultBlank=True)]))]
+                self.assertEqual(w.idle(), (app, "42", identity))
+                output.side_effect = [str(exe), str(exe), json.dumps(dict(mode="diagnostic", spaces=[dict(id=0, name="", ownership="user", defaultBlank=False)]))]
+                self.assertEqual(w.idle(), "user_control")
+                active.return_value = "absent"
+                output.side_effect = ["other\n"]
+                self.assertEqual(w.idle(), (app, None, identity))
+                output.side_effect = [str(exe)]
+                self.assertEqual(w.idle(), "unknown")
+                output.side_effect = ["ego-browser\n"]
+                self.assertEqual(w.idle(), "busy")
+                job = Path(tmp) / "lookup/ego-opencli/job-1"
+                job.mkdir(parents=True)
+                (job / "lease.json").write_text(json.dumps({"state": "user_control"}))
+                output.side_effect = ["other\n"]
+                self.assertEqual(w.idle(), "user_control")
 
     def test_graceful_only_and_verify_same_binding(self):
         with patch.object(w, "installation", return_value=IDENTITY) as installed, patch.object(w, "application") as app, patch.object(w, "output") as out, patch.object(w, "probe") as probe, patch.object(w.time, "sleep"):
@@ -290,10 +306,38 @@ with (pathlib.Path.home()/".local/state/lookup/upstream/usage.lock").open("rb") 
             app.side_effect = ["requested"] + ["42"] * 20
             self.assertFalse(w.restart(TARGET, "bound"))
             out.assert_not_called()
-            app.side_effect = ["requested", "absent", "absent"]
+            app.side_effect = ["requested", "absent", "absent", "hidden"]
             probe.side_effect = [DOWN, READY]
             self.assertTrue(w.restart(TARGET, "bound"))
-            out.assert_called_once_with(["/usr/bin/open", "-g", str(TARGET[0])], timeout=10)
+            out.assert_called_once_with(["/usr/bin/open", "-g", "-j", str(TARGET[0])], timeout=10)
+            self.assertEqual(app.call_args_list[-1].args, (TARGET[0], "hide"))
+
+    def test_absent_launch_skips_terminate_and_hides_best_effort(self):
+        absent_target = (TARGET[0], None, IDENTITY)
+        with patch.object(w, "installation", return_value=IDENTITY), patch.object(w, "application") as app, patch.object(w, "output") as out, patch.object(w, "probe") as probe, patch.object(w.time, "sleep"):
+            app.side_effect = ["absent", "hidden"]
+            probe.side_effect = [DOWN, READY]
+            self.assertTrue(w.restart(absent_target, "bound"))
+            out.assert_called_once_with(["/usr/bin/open", "-g", "-j", str(TARGET[0])], timeout=10)
+            self.assertEqual([call.args for call in app.call_args_list],
+                             [(TARGET[0],), (TARGET[0], "hide")])
+            out.reset_mock()
+            app.reset_mock()
+            # If the app appeared before launch, refuse to start a second instance.
+            app.side_effect = ["42"]
+            probe.side_effect = [DOWN]
+            self.assertFalse(w.restart(absent_target, "bound"))
+            out.assert_not_called()
+            # Hide errors after launch must not mark an already-ready Bridge as failed.
+            app.side_effect = ["absent", OSError("hide unavailable"), OSError("hide unavailable")]
+            probe.side_effect = [DOWN, READY]
+            self.assertTrue(w.restart(absent_target, "bound"))
+            out.assert_called_once_with(["/usr/bin/open", "-g", "-j", str(TARGET[0])], timeout=10)
+
+    def test_receipt_uses_specific_messages_for_known_reasons(self):
+        self.assertIn("共享 daemon", w.receipt("status_unavailable"))
+        self.assertIn("发生变化", w.receipt("changed"))
+        self.assertIn("无法确认原绑定的连接或安全空闲状态", w.receipt("unknown"))
 
     def test_actual_command_clean_home_invalid_binding_deduplicates(self):
         fragment = json.loads((ROOT / "config/autoloop.json").read_text())
