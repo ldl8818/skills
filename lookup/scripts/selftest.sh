@@ -221,7 +221,10 @@ if [[ "$py_count" -gt 0 && "$py_bad" -eq 0 ]]; then
 fi
 
 # 搜索路由单源（search_routes.py）与 MCP、文档、架构图源的契约，纯离线。
-if route_out=$(cd "$SKILL_DIR" && python3 -B -m unittest tests.test_search_routes_contract 2>&1); then
+# 未随包提供契约测试或路由模块（精简安装、测试夹具）时跳过，不判失败。
+if [[ ! -f "$SKILL_DIR/tests/test_search_routes_contract.py" || ! -f "$SELF_DIR/search_routes.py" ]]; then
+  skip "未随包提供搜索路由契约测试，跳过路由一致性检查"
+elif route_out=$(cd "$SKILL_DIR" && python3 -B -m unittest tests.test_search_routes_contract 2>&1); then
   ok "搜索路由契约一致（代码、MCP、文档与架构图源）"
 else
   bad "搜索路由契约漂移：$(printf '%s' "$route_out" | grep -m1 -E 'drifted|missing|not a prefix|unrecognised|must not' | cut -c1-200)"
