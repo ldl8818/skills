@@ -23,6 +23,7 @@
 
 ## 最近完成
 
+- 2026-12-15 17:55：发布 `lookup` 2.8.0 独立源码快照：标签 `lookup-v2.8.0`（来源提交 `13ff74e`，`lookup/` 树与源提交字节一致）与 GitHub Release，根 README 下载链接同步；发布前修复 `selftest.sh` 在缺少路由契约测试时误判失败的回归。
 - 2026-12-15 17:40：`lookup` 搜索路由改为单源：新增 `scripts/search_routes.py` 作为搜索 API 先后顺序唯一来源，MCP `search_web` 的降级链、工具描述与能力矩阵及 `multi` 分组均由其派生（MCP 海外链接入 Keenable／DuckDuckGo 免 Key 引擎、移除与文档不符的豆包；免 Key 引擎结果未知时继续下一路）；SKILL、search-routing、README、weixin-article、platform-routing 的路由链加 `search-route` 隐藏标记，由 `tests/test_search_routes_contract.py` 与 `selftest.sh` 默认模式校验；路由架构图升级 2.8.0 并随仓保存 HTML 源 `assets/src/`。
 - 2026-12-15 15:25：`lookup` 2.8.0 借鉴重构三项纯标准库搜索能力：新增 `search_ratelimit.py`（SQLite WAL 跨进程 Host 频控、429 钳制冷却、验证码检测与安全重定向，预留 `curl_cffi` 可选传输扩展点）、`search_results.py`（Bing／Yahoo／DDG 跳转链解包、规范化 URL 跨源去重、精简视图投影与原子本地归档按 ID 零开销回读）、`search_keyless.py`（`keenable`/`ddg`/`bing`/`wikipedia` 免 Key 通道，带 Key Keenable 按月免费额计数并在 `usage.paid=true` 时永久熔断）；`quota_guard.py` 补 `utc_hour` 周期与 `paid_detected` 永久熔断结算；`web-search.py` 新增 `multi` 并发搜索、`read` 本地回读与 `cooldown` 管理命令。
 - 2026-12-11 15:50：`neat-freak` 4.1.0 合并 Khazix `main@d7d6b2b`，6 个上游安装文件已对账。Mac Mini 通过盘点脚本隔离实测、25 项定向单测与 Codex 加载检查；新会话自然触发待验。

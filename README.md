@@ -110,7 +110,7 @@ python3 -B skill-manager/scripts/cleanup_retired_skills.py --install
 
 | Skill | 版本标签 |
 | --- | --- |
-| lookup | [lookup-v2.7.0](https://github.com/ldl8818/skills/archive/refs/tags/lookup-v2.7.0.zip) |
+| lookup | [lookup-v2.8.0](https://github.com/ldl8818/skills/archive/refs/tags/lookup-v2.8.0.zip) |
 | check | [check-v6.1.0](https://github.com/ldl8818/skills/archive/refs/tags/check-v6.1.0.zip) |
 | neat-freak | [neat-freak-v3.1.0](https://github.com/ldl8818/skills/archive/refs/tags/neat-freak-v3.1.0.zip)（历史快照） |
 | write | [write-v4.2.0](https://github.com/ldl8818/skills/archive/refs/tags/write-v4.2.0.zip) |
