@@ -1,0 +1,23 @@
+{
+  "timezone": "Asia/Shanghai",
+  "agents": {
+    "lookup-bridge-watchdog": {
+      "name": "lookup 桥接巡检",
+      "worker": "local-business",
+      "use": "command",
+      "command": ["/opt/homebrew/bin/python3", "-B", "scripts/bridge_watchdog.py", "--run"],
+      "timeout": 6,
+      "maxActive": 1
+    }
+  },
+  "rules": [
+    {
+      "name": "lookup-bridge-watchdog",
+      "when": {"cron": "*/10 * * * *"},
+      "to": "lookup-bridge-watchdog",
+      "cwd": "~/projects/skills/lookup",
+      "tell": "needed",
+      "channels": ["feishu"]
+    }
+  ]
+}
