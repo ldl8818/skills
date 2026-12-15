@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 
 LOOKUP = Path(__file__).resolve().parents[1]
+REACH_REPOSITORY = 'https://github.com/Panniantong/Agent-Reach'  # pinned in scripts/upstream.py
 spec = importlib.util.spec_from_file_location('lookup_total_tests', LOOKUP / 'scripts/upstream.py')
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
@@ -367,6 +368,18 @@ class IsolatedCliTests(unittest.TestCase):
             git('config', 'user.name', 'Synthetic Test')
             git('config', 'user.email', 'test@example.invalid')
             shutil.copytree(LOOKUP, origin / 'lookup', ignore=shutil.ignore_patterns('__pycache__'))
+            # Keep the run offline: the bundled Agent Reach check does `git ls-remote` on its
+            # GitHub main, which drifts as upstream moves. Pin the fixture manifest to a local
+            # synthetic repository and route the GitHub URL there via insteadOf below.
+            reach_repo = area / 'agent-reach-upstream'
+            reach_repo.mkdir()
+            git('init', '-q', '-b', 'main', cwd=reach_repo)
+            git('-c', 'user.name=Synthetic Test', '-c', 'user.email=test@example.invalid',
+                'commit', '-q', '--allow-empty', '-m', 'synthetic agent reach', cwd=reach_repo)
+            reach_manifest = origin / 'lookup/upstream/agent-reach.json'
+            pinned = json.loads(reach_manifest.read_text())
+            pinned['commit'] = git('rev-parse', 'HEAD', cwd=reach_repo)
+            reach_manifest.write_text(json.dumps(pinned, ensure_ascii=False, indent=2) + '\n')
             entry = origin / 'lookup/SKILL.md'
             import re
             entry.write_text(re.sub(r'  version: "[^"]+"', '  version: "1.0.0"', entry.read_text(), count=1))
@@ -386,11 +399,14 @@ class IsolatedCliTests(unittest.TestCase):
             (toolbin / 'git').symlink_to(shutil.which('git'))
             (toolbin / 'python3').symlink_to(sys.executable)
             config = home / '.gitconfig'
-            config.write_text(f'[url "{origin}"]\n\tinsteadOf = {own.REPOSITORY}\n')
+            config.write_text(f'[url "{origin}"]\n\tinsteadOf = {own.REPOSITORY}\n'
+                              f'[url "{reach_repo}"]\n\tinsteadOf = {REACH_REPOSITORY}.git\n')
             env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home),
                    'PATH': str(home / '.local/bin') + os.pathsep + str(toolbin),
                    'XDG_STATE_HOME': str(home / 'state'), 'GIT_CONFIG_GLOBAL': str(config),
-                   'GIT_CONFIG_NOSYSTEM': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
+                   'GIT_CONFIG_NOSYSTEM': '1', 'PYTHONDONTWRITEBYTECODE': '1',
+                   # Any git remote that escapes the local fixtures fails instead of hitting the network.
+                   'GIT_ALLOW_PROTOCOL': 'file'}
             install = subprocess.run([sys.executable, str(installed / 'lookup/scripts/install-cli.py')],
                                      env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(install.returncode, 0, install.stderr)
@@ -399,6 +415,8 @@ class IsolatedCliTests(unittest.TestCase):
                 result = subprocess.run([str(command), *args], env=env, capture_output=True,
                                         text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if args[0] == 'upgrade':
+                    self.assertIn(f'{pinned["commit"][:7]}：up_to_date', result.stdout)
             self.assertEqual(own.version(installed / 'lookup'), '1.1.0')
             self.assertEqual(git('rev-parse', 'HEAD', cwd=installed), old_head)
             self.assertEqual((installed / 'other-skill/keep.txt').read_text(), 'original')
