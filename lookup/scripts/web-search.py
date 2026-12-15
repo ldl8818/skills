@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Unified stdlib-only web search CLI for Exa, Tavily, AnySearch, Tencent Yuanbao (WSA), and Doubao.
+"""Unified stdlib-only web search CLI.
 
-All 5 providers are enforced through the single QuotaGuard pipeline (scripts/quota_guard.py):
+Keyed providers: Exa, Tavily, AnySearch, Tencent Yuanbao (WSA), Doubao.
+Keyless providers: Keenable (optional key), DuckDuckGo, Bing, Wikipedia (scripts/search_keyless.py).
+Also: `multi` concurrent multi-provider search with URL dedup, compact view and local archive,
+`read` zero-cost archive readback by ID, and `cooldown` host rate-limit inspection.
+
+All 9 providers are enforced through the single QuotaGuard pipeline (scripts/quota_guard.py):
   reserve (short lock) -> optional single-flight probe (no lock) -> re-check & inflight (short lock)
   -> HTTP search (no lock) -> settle (short lock)
+Keyless HTTP additionally goes through scripts/search_ratelimit.py (cross-process host pacing,
+429 / CAPTCHA cooldown; challenges are never bypassed).
 
 Reads only the required key(s) for the chosen service from:
   1. Process environment variables
@@ -20,6 +27,7 @@ Exactly one JSON status object is written to stderr after a valid search invocat
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -29,6 +37,7 @@ import math
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import sys
 import time
 import urllib.error
@@ -47,10 +56,34 @@ from quota_guard import (  # noqa: E402
     QuotaGuard,
     account_fingerprint,
 )
+from search_keyless import (  # noqa: E402
+    KEYLESS_ENGINES,
+    search_bing_raw,
+    search_ddg_raw,
+    search_keenable_raw,
+    search_wikipedia_raw,
+)
+from search_ratelimit import (  # noqa: E402
+    MAX_RESPONSE_BYTES,
+    HostBlockedError,
+    HostRateLimiter,
+    SafeRedirectHandler,
+    SearchDeadline,
+    retry_after_seconds,
+)
+from search_routes import KEYED_PROVIDERS, KEYLESS_PROVIDERS, MULTI_GROUPS  # noqa: E402
+from search_results import (  # noqa: E402
+    ArchiveError,
+    DEFAULT_PREVIEW_CHARS,
+    archive_search_result,
+    merge_items,
+    normalize_item,
+    project_search_view,
+    read_archived_items,
+)
 
 DEFAULT_TIMEOUT_SECS = 25.0
 DEFAULT_MAX_OUTPUT_CHARS = 40_000
-MAX_RESPONSE_BYTES = 5_000_000
 USER_AGENT = "lookup-web-search/2.0"
 
 EXA_ENDPOINT = "https://api.exa.ai/search"
@@ -64,8 +97,6 @@ YUANBAO_QUOTA_ACTION = "GetFreeQuota"
 YUANBAO_VERSION = "2025-05-08"
 DOUBAO_GLOBAL_ENDPOINT = "https://open.feedcoopapi.com/search_api/global_search"
 DOUBAO_CUSTOM_ENDPOINT = "https://open.feedcoopapi.com/search_api/web_search"
-
-SENSITIVE_HEADERS = ("authorization", "x-api-key")
 
 PROVIDER_POLICIES: dict[str, ProviderPolicy] = {
     "anysearch": ProviderPolicy(
@@ -163,9 +194,89 @@ PROVIDER_POLICIES: dict[str, ProviderPolicy] = {
         paid_fallback_verifiable=False,
         verified_at="2026-12-07",
     ),
+    # Keyed Keenable: 100,000 free requests per billing month, then $4 / 1,000 drawn from the
+    # prepaid balance (docs.keenable.ai/pricing.md). The org billing month may not align with the
+    # UTC month, so keep a 1,000-call reserve and trip a permanent breaker on usage.paid=true.
+    "keenable": ProviderPolicy(
+        name="keenable",
+        unit="call",
+        period="utc_month",
+        official_allowance=100_000,
+        default_reserve=1000,
+        min_reserve=1000,
+        overage="prepaid_then_stop",
+        truth="local_ledger",
+        disable_env_vars=("LOOKUP_DISABLE_KEENABLE", "KEENABLE_DISABLE"),
+        limit_env_vars=("LOOKUP_KEENABLE_LIMIT",),
+        reserve_env_vars=("LOOKUP_KEENABLE_RESERVE",),
+        paid_fallback_verifiable=False,
+        verified_at="2026-12-15",
+    ),
+    "keenable_public": ProviderPolicy(
+        name="keenable_public",
+        unit="call",
+        period="utc_hour",
+        official_allowance=1000,
+        default_reserve=0,
+        min_reserve=0,
+        overage="hard_stop",
+        truth="local_ledger",
+        disable_env_vars=("LOOKUP_DISABLE_KEENABLE", "KEENABLE_DISABLE"),
+        limit_env_vars=("LOOKUP_KEENABLE_PUBLIC_LIMIT",),
+        reserve_env_vars=("LOOKUP_KEENABLE_PUBLIC_RESERVE",),
+        paid_fallback_verifiable=False,
+        verified_at="2026-12-15",
+    ),
+    "ddg": ProviderPolicy(
+        name="ddg",
+        unit="call",
+        period="utc_day",
+        official_allowance=500,
+        default_reserve=0,
+        min_reserve=0,
+        overage="hard_stop",
+        truth="local_ledger",
+        disable_env_vars=("LOOKUP_DISABLE_DDG", "DDG_DISABLE"),
+        limit_env_vars=("LOOKUP_DDG_LIMIT",),
+        reserve_env_vars=("LOOKUP_DDG_RESERVE",),
+        paid_fallback_verifiable=False,
+        verified_at="2026-12-15",
+    ),
+    "bing": ProviderPolicy(
+        name="bing",
+        unit="call",
+        period="utc_day",
+        official_allowance=500,
+        default_reserve=0,
+        min_reserve=0,
+        overage="hard_stop",
+        truth="local_ledger",
+        disable_env_vars=("LOOKUP_DISABLE_BING", "BING_DISABLE"),
+        limit_env_vars=("LOOKUP_BING_LIMIT",),
+        reserve_env_vars=("LOOKUP_BING_RESERVE",),
+        paid_fallback_verifiable=False,
+        verified_at="2026-12-15",
+    ),
+    "wikipedia": ProviderPolicy(
+        name="wikipedia",
+        unit="call",
+        period="utc_day",
+        official_allowance=1000,
+        default_reserve=0,
+        min_reserve=0,
+        overage="hard_stop",
+        truth="local_ledger",
+        disable_env_vars=("LOOKUP_DISABLE_WIKIPEDIA", "WIKIPEDIA_DISABLE"),
+        limit_env_vars=("LOOKUP_WIKIPEDIA_LIMIT",),
+        reserve_env_vars=("LOOKUP_WIKIPEDIA_RESERVE",),
+        paid_fallback_verifiable=False,
+        verified_at="2026-12-15",
+    ),
 }
 
-PUBLIC_PROVIDERS = ("anysearch", "yuanbao", "doubao", "tavily", "exa")
+# Provider sets and multi presets live in search_routes.py (single routing source shared with MCP).
+PUBLIC_PROVIDERS = (*KEYED_PROVIDERS, *KEYLESS_PROVIDERS)
+ANONYMOUS_PROVIDERS = frozenset({"anysearch", *KEYLESS_PROVIDERS})
 
 
 class SearchError(Exception):
@@ -175,33 +286,11 @@ class SearchError(Exception):
         self.extra = extra or {}
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Block HTTPS->HTTP downgrades and strip auth headers on cross-origin redirects."""
+class _SafeRedirectHandler(SafeRedirectHandler):
+    """Shared redirect rules from search_ratelimit, reported as SearchError codes."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        old_parsed = urllib.parse.urlsplit(req.full_url)
-        new_parsed = urllib.parse.urlsplit(newurl)
-        if new_parsed.scheme not in ("http", "https") or not new_parsed.hostname:
-            raise SearchError("REDIRECT_REJECTED", "redirect target must be a valid HTTP(S) URL")
-        if new_parsed.username is not None or new_parsed.password is not None:
-            raise SearchError("REDIRECT_REJECTED", "redirect target must not contain credentials")
-        if old_parsed.scheme == "https" and new_parsed.scheme != "https":
-            raise SearchError("REDIRECT_DOWNGRADE", "refused HTTPS to HTTP redirect")
-        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if redirected is not None:
-            same_origin = (
-                old_parsed.scheme.lower() == new_parsed.scheme.lower()
-                and (old_parsed.hostname or "").lower() == (new_parsed.hostname or "").lower()
-                and old_parsed.port == new_parsed.port
-            )
-            if not same_origin:
-                redirected.headers = {
-                    k: v for k, v in redirected.headers.items() if k.lower() not in SENSITIVE_HEADERS
-                }
-                redirected.unredirected_hdrs = {
-                    k: v for k, v in redirected.unredirected_hdrs.items() if k.lower() not in SENSITIVE_HEADERS
-                }
-        return redirected
+    def reject(self, code: str, message: str):
+        raise SearchError(code, message)
 
 
 def candidate_env_files(explicit: Path | None = None) -> list[Path]:
@@ -268,19 +357,38 @@ def validate_endpoint(url: str) -> str:
     return url
 
 
-def _http_json(method: str, url: str, headers: dict[str, str], timeout: float, payload: dict | None = None) -> tuple[dict, dict]:
+def _http_json(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+    payload: dict | None = None,
+    *,
+    track_cooldown: bool = True,
+) -> tuple[dict, dict]:
+    """POST/GET JSON. track_cooldown=False for quota probes, whose own rate limits (e.g. Tavily
+    /usage 10 req/10 min) must not put the provider's search host into cross-process cooldown."""
     validate_endpoint(url)
+    limiter = HostRateLimiter() if track_cooldown else None
+    if limiter is not None:
+        limiter.check(url)
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     req_headers = {"User-Agent": USER_AGENT, **headers}
     if body is not None:
         req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
     opener = urllib.request.build_opener(_SafeRedirectHandler())
-    with opener.open(req, timeout=timeout) as resp:
-        raw = resp.read(MAX_RESPONSE_BYTES + 1)
-        if len(raw) > MAX_RESPONSE_BYTES:
-            raise SearchError("RESPONSE_LIMIT", "response exceeds 5 MB safety limit")
-        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise SearchError("RESPONSE_LIMIT", "response exceeds 5 MB safety limit")
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429 and limiter is not None:
+            retry_hdr = exc.headers.get("Retry-After") if exc.headers else None
+            limiter.record_cooldown(url, retry_after_seconds(retry_hdr), "HTTP 429")
+        raise
     try:
         parsed = json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError as exc:
@@ -294,8 +402,8 @@ def post_json(url: str, payload: dict, headers: dict[str, str], timeout: float) 
     return _http_json("POST", url, headers, timeout, payload)
 
 
-def get_json(url: str, headers: dict[str, str], timeout: float) -> tuple[dict, dict]:
-    return _http_json("GET", url, headers, timeout, None)
+def get_json(url: str, headers: dict[str, str], timeout: float, *, track_cooldown: bool = True) -> tuple[dict, dict]:
+    return _http_json("GET", url, headers, timeout, None, track_cooldown=track_cooldown)
 
 
 def _tc3_sign(secret_id: str, secret_key: str, host: str, service: str, action: str,
@@ -403,7 +511,7 @@ def _probe_yuanbao(secret_id: str, secret_key: str, endpoint: str, timeout: floa
 def _probe_tavily(api_key: str, usage_endpoint: str, timeout: float) -> ProbeResult:
     started = time.time()
     try:
-        data, _ = get_json(usage_endpoint, {"Authorization": f"Bearer {api_key}"}, timeout)
+        data, _ = get_json(usage_endpoint, {"Authorization": f"Bearer {api_key}"}, timeout, track_cooldown=False)
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
             return ProbeResult(total=0, used=0, remaining=0, started_at=started, rate_limited=True)
@@ -499,6 +607,9 @@ def _run_guarded_search(
         else:
             ticket.settle("ambiguous")
         raise
+    except HostBlockedError:
+        ticket.settle("no_charge")
+        raise
     except SearchError as exc:
         if exc.code == "QUOTA_EXCEEDED":
             settled = ticket.settle("exhausted", breaker_reason=exc.code)
@@ -524,8 +635,17 @@ def _run_guarded_search(
         ticket.settle("ambiguous")
         raise
 
-    settled_meta = ticket.settle("ok", actual_units=actual_units)
     merged_extra = dict(extra)
+    if merged_extra.pop("paid_usage_detected", False):
+        # Already billed to a paid balance: keep the results, but permanently stop further calls.
+        settled_meta = ticket.settle("paid_detected", actual_units=actual_units, breaker_reason="paid_usage_detected")
+        merged_extra["paid_usage_detected"] = True
+        merged_extra["warning"] = (
+            f"{policy_name} billed this call to a paid balance; permanent breaker tripped. "
+            f"Verify billing, then run 'web-search.py guard enable {policy_name}' if intended."
+        )
+    else:
+        settled_meta = ticket.settle("ok", actual_units=actual_units)
     merged_extra["quota_unit"] = settled_meta.get("unit")
     merged_extra["quota_used"] = settled_meta.get("used")
     merged_extra["quota_remaining"] = settled_meta.get("effective_remaining")
@@ -808,29 +928,146 @@ def search_doubao(args: argparse.Namespace, guard: QuotaGuard) -> tuple[list[dic
     return _run_guarded_search(guard, "doubao", fp, 1, _call)
 
 
+def _keyless_min_interval(provider: str, endpoint: str | None) -> float:
+    if endpoint:
+        host = (urllib.parse.urlsplit(endpoint).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return 0.0
+    spec = KEYLESS_ENGINES.get(provider)
+    return spec.min_interval_s if spec else 2.0
+
+
+def search_keenable(args: argparse.Namespace, guard: QuotaGuard) -> tuple[list[dict], dict, str, str]:
+    no_key = bool(getattr(args, "no_key", False))
+    key, key_source = (None, "none") if no_key else resolve_secret("KEENABLE_API_KEY", args.env_file)
+    auth_mode = "api_key" if key else "anonymous"
+    policy_name = "keenable" if key else "keenable_public"
+    fp = account_fingerprint(key) if key else "anonymous"
+    endpoint = getattr(args, "endpoint", None)
+
+    def _call():
+        items, meta = search_keenable_raw(
+            args.query,
+            limit=args.limit,
+            api_key=key,
+            endpoint=endpoint,
+            site=getattr(args, "site", None),
+            published_after=getattr(args, "published_after", None),
+            published_before=getattr(args, "published_before", None),
+            objective=getattr(args, "objective", None),
+            timeout_s=args.timeout,
+            min_interval=_keyless_min_interval("keenable", endpoint),
+            deadline=getattr(args, "deadline", None),
+        )
+        return items, meta, auth_mode, key_source, 1
+
+    return _run_guarded_search(guard, policy_name, fp, 1, _call)
+
+
+def search_ddg(args: argparse.Namespace, guard: QuotaGuard) -> tuple[list[dict], dict, str, str]:
+    endpoint = getattr(args, "endpoint", None)
+
+    def _call():
+        items, meta = search_ddg_raw(
+            args.query,
+            limit=args.limit,
+            endpoint=endpoint,
+            timelimit=getattr(args, "timelimit", None),
+            timeout_s=args.timeout,
+            min_interval=_keyless_min_interval("ddg", endpoint),
+            deadline=getattr(args, "deadline", None),
+        )
+        return items, meta, "anonymous", "none", 1
+
+    return _run_guarded_search(guard, "ddg", "anonymous", 1, _call)
+
+
+def search_bing(args: argparse.Namespace, guard: QuotaGuard) -> tuple[list[dict], dict, str, str]:
+    endpoint = getattr(args, "endpoint", None)
+
+    def _call():
+        items, meta = search_bing_raw(
+            args.query,
+            limit=args.limit,
+            endpoint=endpoint,
+            timelimit=getattr(args, "timelimit", None),
+            timeout_s=args.timeout,
+            min_interval=_keyless_min_interval("bing", endpoint),
+            deadline=getattr(args, "deadline", None),
+        )
+        return items, meta, "anonymous", "none", 1
+
+    return _run_guarded_search(guard, "bing", "anonymous", 1, _call)
+
+
+def search_wikipedia(args: argparse.Namespace, guard: QuotaGuard) -> tuple[list[dict], dict, str, str]:
+    endpoint = getattr(args, "endpoint", None)
+
+    def _call():
+        items, meta = search_wikipedia_raw(
+            args.query,
+            limit=args.limit,
+            lang=getattr(args, "lang", "en") or "en",
+            endpoint=endpoint,
+            timeout_s=args.timeout,
+            min_interval=_keyless_min_interval("wikipedia", endpoint),
+            deadline=getattr(args, "deadline", None),
+        )
+        return items, meta, "anonymous", "none", 1
+
+    return _run_guarded_search(guard, "wikipedia", "anonymous", 1, _call)
+
+
 SEARCH_DISPATCH = {
     "exa": search_exa,
     "tavily": search_tavily,
     "anysearch": search_anysearch,
     "yuanbao": search_yuanbao,
     "doubao": search_doubao,
+    "keenable": search_keenable,
+    "ddg": search_ddg,
+    "bing": search_bing,
+    "wikipedia": search_wikipedia,
 }
 
 
-def render_markdown(service: str, query: str, items: list[dict]) -> str:
+def _format_sources_line(sources: list[dict] | None) -> str:
+    if not sources:
+        return ""
+    parts = [f"{s.get('provider', '?')}#{s.get('rank', '?')}" for s in sources if isinstance(s, dict)]
+    return ", ".join(parts)
+
+
+def render_markdown(
+    service: str,
+    query: str,
+    items: list[dict],
+    *,
+    header_lines: list[str] | None = None,
+    archive_file: str | None = None,
+) -> str:
     lines = [f"# {service} search: {query}", ""]
+    if header_lines:
+        lines.extend(header_lines)
+        lines.append("")
     for idx, item in enumerate(items, 1):
+        rid = item.get("id", idx)
         title = item.get("title") or "(untitled)"
         url = item.get("url") or ""
         meta_parts = [p for p in (item.get("author"), item.get("published_at")) if p]
-        lines.append(f"## {idx}. {title}")
+        sources_txt = _format_sources_line(item.get("sources"))
+        lines.append(f"## {rid}. {title}")
         if url:
             lines.append(f"URL: {url}")
+        if sources_txt:
+            lines.append(f"Sources: {sources_txt}")
         if meta_parts:
             lines.append("Meta: " + " | ".join(str(p) for p in meta_parts))
         if item.get("snippet"):
             lines.append("")
             lines.append(item["snippet"])
+            if item.get("snippet_truncated") and archive_file:
+                lines.append(f"[preview; full text: read --from-file {archive_file} --ids {rid}]")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -864,7 +1101,22 @@ def _provider_key_and_fp(
     if provider == "doubao":
         val, src = resolve_secret("DOUBAO_SEARCH_API_KEY", env_file)
         return bool(val), src, account_fingerprint(val), val, None
+    if provider == "keenable":
+        if no_key:
+            return False, "none", "anonymous", None, None
+        val, src = resolve_secret("KEENABLE_API_KEY", env_file)
+        return bool(val), src, (account_fingerprint(val) if val else "anonymous"), val, None
+    if provider in ("ddg", "bing", "wikipedia"):
+        return False, "none", "anonymous", None, None
     raise ValueError(f"unknown provider: {provider!r}")
+
+
+def _policy_for_provider(provider: str, configured: bool) -> str:
+    if provider == "anysearch" and not configured:
+        return "anysearch_anon"
+    if provider == "keenable" and not configured:
+        return "keenable_public"
+    return provider
 
 
 def _inspect_one(
@@ -879,7 +1131,7 @@ def _inspect_one(
     timeout: float = 10.0,
 ) -> dict:
     configured, key_source, fp, raw_key, yb_pair = _provider_key_and_fp(provider, env_file, no_key=no_key)
-    policy_name = "anysearch_anon" if (provider == "anysearch" and not configured) else provider
+    policy_name = _policy_for_provider(provider, configured)
     probe_fn = None
     if live_probe and configured:
         if provider == "yuanbao" and yb_pair:
@@ -907,20 +1159,28 @@ def _inspect_one(
     return info
 
 
+def _safe_active_cooldowns() -> list[dict] | dict:
+    try:
+        return HostRateLimiter().inspect_active_cooldowns()
+    except (sqlite3.Error, OSError) as exc:
+        return {"error": {"code": "STATE_ERROR", "message": str(exc)[:200]}}
+
+
 def run_status(env_file: Path | None) -> int:
     guard = _build_guard(env_file)
     checked = [str(p) for p in candidate_env_files(env_file)]
     existing_files = [str(p) for p in candidate_env_files(env_file) if p.is_file()]
     services = {}
-    for prov in ("exa", "tavily", "anysearch", "yuanbao", "doubao"):
+    for prov in PUBLIC_PROVIDERS:
+        anon_ok = prov in ANONYMOUS_PROVIDERS
         try:
             configured, key_source, fp, _, _ = _provider_key_and_fp(prov, env_file)
-            policy_name = "anysearch_anon" if (prov == "anysearch" and not configured) else prov
+            policy_name = _policy_for_provider(prov, configured)
             snap = guard.inspect_provider(policy_name, fp, probe_fn=None)
             entry = {
                 "configured": configured,
                 "key_source": key_source,
-                "anonymous_supported": (prov == "anysearch"),
+                "anonymous_supported": anon_ok,
                 "disabled": bool(snap.get("disabled", False)),
                 "status": snap.get("status"),
                 "allowance": snap.get("allowance"),
@@ -933,7 +1193,7 @@ def run_status(env_file: Path | None) -> int:
             services[prov] = {
                 "configured": False,
                 "key_source": "none",
-                "anonymous_supported": (prov == "anysearch"),
+                "anonymous_supported": anon_ok,
                 "status": "error",
                 "guard_error": exc.to_error_dict() if isinstance(exc, GuardError) else {"code": exc.code, "message": str(exc)},
             }
@@ -942,6 +1202,8 @@ def run_status(env_file: Path | None) -> int:
         "env_files_checked": checked,
         "env_files_present": existing_files,
         "services": services,
+        "groups": {name: list(provs) for name, provs in MULTI_GROUPS.items()},
+        "active_cooldowns": _safe_active_cooldowns(),
     }
     sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     return 0
@@ -997,8 +1259,444 @@ def run_guard_cmd(args: argparse.Namespace) -> int:
         return 1
 
 
+def run_cooldown_cmd(args: argparse.Namespace) -> int:
+    limiter = HostRateLimiter()
+    action = getattr(args, "cooldown_action", "status") or "status"
+    if action == "clear":
+        target = getattr(args, "host", None) or "all"
+        try:
+            cleared = limiter.clear_cooldown(target)
+        except ValueError as exc:
+            emit_status(service="cooldown", status="error", error={"code": "INVALID_ARGUMENTS", "message": str(exc)})
+            return 2
+        sys.stdout.write(json.dumps({
+            "provider": "lookup/web-search",
+            "action": "clear",
+            "target": target,
+            "cleared_hosts": cleared,
+        }, ensure_ascii=False, indent=2) + "\n")
+        return 0
+    active = limiter.inspect_active_cooldowns()
+    sys.stdout.write(json.dumps({
+        "provider": "lookup/web-search",
+        "action": "status",
+        "db_path": str(limiter.path),
+        "active_cooldowns": active,
+    }, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
+def run_read_cmd(args: argparse.Namespace) -> int:
+    fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        payload = read_archived_items(args.from_file, args.ids)
+    except ArchiveError as exc:
+        emit_status(
+            service="read",
+            status="error",
+            fetched_at=fetched_at,
+            truncated=False,
+            error={"code": exc.code, "message": str(exc)},
+        )
+        return 2 if exc.code == "INVALID_ARGUMENTS" else 1
+
+    items = payload["results"]
+    if args.output_format == "json":
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    else:
+        rendered = render_markdown(
+            f"read ({payload['service']})",
+            payload["query"],
+            items,
+            header_lines=[f"Archive: {payload['archive_file']} (showing {len(items)}/{payload['total_archived']}, 0 network cost)"],
+        )
+    truncated = len(rendered) > args.max_output_chars
+    if truncated:
+        marker = "\n[TRUNCATED: bounded preview; increase --max-output-chars for more.]\n"
+        rendered = rendered[: args.max_output_chars - len(marker)].rstrip() + marker
+    emit_status(
+        service="read",
+        status="partial" if truncated else "ok",
+        fetched_at=fetched_at,
+        result_count=len(items),
+        total_archived=payload["total_archived"],
+        archive_file=payload["archive_file"],
+        output_chars=len(rendered),
+        truncated=truncated,
+        network_calls=0,
+    )
+    sys.stdout.write(rendered)
+    return 3 if truncated else 0
+
+
+def _build_channel_args(
+    provider: str,
+    parent_args: argparse.Namespace,
+    timeout_s: float,
+    deadline: SearchDeadline | None = None,
+) -> argparse.Namespace:
+    return argparse.Namespace(
+        service=provider,
+        query=parent_args.query,
+        limit=parent_args.limit,
+        output_format="json",
+        max_output_chars=parent_args.max_output_chars,
+        timeout=max(1.0, min(float(timeout_s), 120.0)),
+        env_file=parent_args.env_file,
+        endpoint=None,
+        usage_endpoint=None,
+        days=None,
+        include_domain=[],
+        exclude_domain=[],
+        time_range=None,
+        topic="general",
+        search_depth="basic",
+        no_key=False,
+        mode=0,
+        site=None,
+        freshness=None,
+        version="global",
+        published_after=None,
+        published_before=None,
+        objective=None,
+        timelimit=None,
+        lang=getattr(parent_args, "lang", "en") or "en",
+        deadline=deadline,
+    )
+
+
+def _execute_multi_channel(
+    provider: str,
+    parent_args: argparse.Namespace,
+    guard: QuotaGuard,
+    deadline: SearchDeadline,
+    *,
+    skip_unconfigured: bool,
+) -> dict:
+    started = time.monotonic()
+    if skip_unconfigured and provider not in ANONYMOUS_PROVIDERS:
+        configured, _, _, _, _ = _provider_key_and_fp(provider, parent_args.env_file)
+        if not configured:
+            return {
+                "provider": provider,
+                "status": "skipped",
+                "count": 0,
+                "duration_ms": 0,
+                "items": [],
+                "error": {"code": "KEY_NOT_CONFIGURED", "message": f"{provider} key not configured; skipped in group"},
+            }
+    try:
+        remaining = deadline.remaining()
+    except TimeoutError:
+        return {
+            "provider": provider,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": 0,
+            "items": [],
+            "error": {"code": "TIMEOUT", "message": "batch deadline exceeded before channel started"},
+        }
+
+    ch_args = _build_channel_args(provider, parent_args, remaining, deadline)
+    try:
+        raw_items, extra, auth_mode, key_source = SEARCH_DISPATCH[provider](ch_args, guard)
+        norm_items = []
+        for rank, item in enumerate(raw_items or [], 1):
+            try:
+                norm_items.append(normalize_item(item, provider, rank))
+            except (TypeError, ValueError):
+                continue
+        return {
+            "provider": provider,
+            "status": "ok" if norm_items else "empty",
+            "auth_mode": auth_mode,
+            "key_source": key_source,
+            "count": len(norm_items),
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": norm_items,
+            "extra": extra,
+            "error": None,
+        }
+    except GuardError as exc:
+        return {
+            "provider": provider,
+            "status": "skipped" if exc.reason == "disabled" else "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": [],
+            "error": exc.to_error_dict(),
+        }
+    except HostBlockedError as exc:
+        return {
+            "provider": provider,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": [],
+            "error": {"code": exc.code, "message": str(exc), **exc.to_extra()},
+        }
+    except urllib.error.HTTPError as exc:
+        code = (
+            "AUTH_ERROR" if exc.code in (401, 403)
+            else "QUOTA_EXCEEDED" if exc.code in (402, 432)
+            else "RATE_LIMITED" if exc.code == 429
+            else "HTTP_ERROR"
+        )
+        return {
+            "provider": provider,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": [],
+            "error": {"code": code, "message": f"{provider} returned HTTP {exc.code}", "http_status": exc.code},
+        }
+    except SearchError as exc:
+        return {
+            "provider": provider,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": [],
+            "error": {"code": exc.code, "message": str(exc)},
+        }
+    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
+        return {
+            "provider": provider,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "items": [],
+            "error": {"code": "REQUEST_FAILED" if _is_preconnect_error(exc) else "OUTCOME_UNKNOWN", "message": str(exc)},
+        }
+
+
+def run_multi_cmd(args: argparse.Namespace) -> int:
+    fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    explicit = bool(args.providers)
+    if explicit:
+        selected: list[str] = []
+        for chunk in args.providers:
+            for part in chunk.split(","):
+                name = part.strip().lower()
+                if not name:
+                    continue
+                if name not in SEARCH_DISPATCH:
+                    emit_status(
+                        service="multi",
+                        status="error",
+                        fetched_at=fetched_at,
+                        error={"code": "INVALID_ARGUMENTS", "message": f"unknown provider: {name!r}"},
+                    )
+                    return 2
+                if name not in selected:
+                    selected.append(name)
+        if not selected:
+            emit_status(
+                service="multi",
+                status="error",
+                fetched_at=fetched_at,
+                error={"code": "INVALID_ARGUMENTS", "message": "--providers must specify at least one provider"},
+            )
+            return 2
+    else:
+        group_name = args.group or "keyless"
+        selected = list(MULTI_GROUPS[group_name])
+
+    guard = _build_guard(args.env_file)
+    batch_started = time.monotonic()
+    deadline = SearchDeadline(args.timeout)
+    channel_outputs: dict[str, dict] = {}
+    workers = max(1, min(int(args.max_workers), len(selected)))
+
+    # No context manager: its implicit shutdown(wait=True) would block on stragglers and make
+    # --timeout meaningless. Channels share `deadline`, so stragglers end on their own shortly after.
+    executor = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = {
+            executor.submit(
+                _execute_multi_channel,
+                prov,
+                args,
+                guard,
+                deadline,
+                skip_unconfigured=(not explicit),
+            ): prov
+            for prov in selected
+        }
+        try:
+            for fut in as_completed(futures, timeout=max(0.0, deadline.end - time.monotonic())):
+                prov = futures[fut]
+                try:
+                    channel_outputs[prov] = fut.result()
+                except Exception as exc:
+                    channel_outputs[prov] = {
+                        "provider": prov,
+                        "status": "failed",
+                        "count": 0,
+                        "duration_ms": round((time.monotonic() - batch_started) * 1000),
+                        "items": [],
+                        "error": {"code": "INTERNAL_ERROR", "message": str(exc)},
+                    }
+        except FuturesTimeoutError:
+            pass
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+    for fut, prov in futures.items():
+        if prov in channel_outputs:
+            continue
+        never_started = fut.cancel() or fut.cancelled()
+        channel_outputs[prov] = {
+            "provider": prov,
+            "status": "failed",
+            "count": 0,
+            "duration_ms": round((time.monotonic() - batch_started) * 1000),
+            "items": [],
+            "error": {
+                "code": "TIMEOUT",
+                "message": (
+                    f"{prov} not started before the {args.timeout:.1f}s batch deadline"
+                    if never_started
+                    else f"{prov} exceeded the {args.timeout:.1f}s batch deadline; its quota still settles when the request ends"
+                ),
+            },
+        }
+
+    all_items: list[dict] = []
+    channels_summary: list[dict] = []
+    channel_results: dict[str, list[dict]] = {}
+    for prov in selected:
+        ch = channel_outputs[prov]
+        channels_summary.append({
+            "provider": prov,
+            "status": ch["status"],
+            "count": ch["count"],
+            "duration_ms": ch["duration_ms"],
+            "error": ch.get("error"),
+        })
+        channel_results[prov] = ch.get("items") or []
+        if ch["status"] == "ok":
+            all_items.extend(ch["items"])
+
+    raw_total = len(all_items)
+    dedup_enabled = not args.no_dedup
+    merged_items, dedup_removed = merge_items(all_items, deduplicate=dedup_enabled)
+    wall_ms = round((time.monotonic() - batch_started) * 1000)
+
+    ok_count = sum(1 for c in channels_summary if c["status"] in ("ok", "empty"))
+    failed_count = sum(1 for c in channels_summary if c["status"] == "failed")
+    skipped_count = sum(1 for c in channels_summary if c["status"] == "skipped")
+
+    full_envelope = {
+        "service": "multi",
+        "query": args.query,
+        "fetched_at": fetched_at,
+        "providers": selected,
+        "summary": {
+            "total_channels": len(selected),
+            "ok_channels": ok_count,
+            "failed_channels": failed_count,
+            "skipped_channels": skipped_count,
+            "raw_total_items": raw_total,
+            "dedup_removed": dedup_removed,
+            "result_count": len(merged_items),
+            "deduplicate": dedup_enabled,
+            "wall_ms": wall_ms,
+        },
+        "channels": channels_summary,
+        "channel_results": channel_results,
+        "results": merged_items,
+    }
+
+    archive_file_str: str | None = None
+    archive_error: str | None = None
+    if not args.no_archive:
+        try:
+            archive_path = archive_search_result(
+                full_envelope,
+                archive_path=args.archive_file,
+            )
+            archive_file_str = str(archive_path)
+            full_envelope["archive_file"] = archive_file_str
+        except OSError as exc:
+            archive_error = f"archive write failed: {exc}"
+
+    if not merged_items:
+        overall_status = "error" if (ok_count == 0 and failed_count > 0) else "empty"
+        emit_status(
+            service="multi",
+            status=overall_status,
+            fetched_at=fetched_at,
+            result_count=0,
+            raw_total_items=raw_total,
+            dedup_removed=dedup_removed,
+            wall_ms=wall_ms,
+            archive_file=archive_file_str,
+            archive_error=archive_error,
+            channels=channels_summary,
+            truncated=False,
+        )
+        if args.output_format == "json":
+            projected = project_search_view(
+                full_envelope,
+                view=args.view,
+                content_mode=args.content,
+                preview_chars=args.preview_chars,
+            )
+            sys.stdout.write(json.dumps(projected, ensure_ascii=False, indent=2) + "\n")
+        return 1 if overall_status == "error" else 0
+
+    projected = project_search_view(
+        full_envelope,
+        view=args.view,
+        content_mode=args.content,
+        preview_chars=args.preview_chars,
+    )
+    if args.output_format == "json":
+        rendered = json.dumps(projected, ensure_ascii=False, indent=2) + "\n"
+    else:
+        hdr = [
+            f"Channels: ok={ok_count} failed={failed_count} skipped={skipped_count} | "
+            f"Results: {len(merged_items)} (raw={raw_total}, deduped={dedup_removed}) | Wall: {wall_ms}ms",
+        ]
+        if archive_file_str:
+            hdr.append(f"Archive: {archive_file_str}")
+        rendered = render_markdown(
+            "multi",
+            args.query,
+            projected["results"],
+            header_lines=hdr,
+            archive_file=archive_file_str,
+        )
+
+    truncated = len(rendered) > args.max_output_chars
+    if truncated:
+        marker = "\n[TRUNCATED: bounded preview; use read --from-file or increase --max-output-chars.]\n"
+        rendered = rendered[: args.max_output_chars - len(marker)].rstrip() + marker
+
+    overall_status = "partial" if (truncated or failed_count > 0) else "ok"
+    emit_status(
+        service="multi",
+        status=overall_status,
+        fetched_at=fetched_at,
+        result_count=len(merged_items),
+        raw_total_items=raw_total,
+        dedup_removed=dedup_removed,
+        wall_ms=wall_ms,
+        view=args.view,
+        content_mode=args.content,
+        archive_file=archive_file_str,
+        archive_error=archive_error,
+        channels=channels_summary,
+        output_chars=len(rendered),
+        truncated=truncated,
+    )
+    sys.stdout.write(rendered)
+    return 3 if truncated else 0
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Unified stdlib web search with QuotaGuard for Exa, Tavily, AnySearch, Yuanbao, and Doubao.")
+    parser = argparse.ArgumentParser(description="Unified stdlib web search with QuotaGuard: Exa, Tavily, AnySearch, Yuanbao, Doubao, Keenable, DuckDuckGo, Bing, Wikipedia; plus multi, read and cooldown.")
     sub = parser.add_subparsers(dest="service", required=True)
 
     p_status = sub.add_parser("status", help="Offline check of configured search keys and guard state (never prints secrets)")
@@ -1018,6 +1716,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p_guard.add_argument("target", choices=("all", *PUBLIC_PROVIDERS))
     p_guard.add_argument("--env-file", type=Path, default=None)
 
+    p_cd = sub.add_parser("cooldown", help="Inspect or clear cross-process host rate-limit/CAPTCHA cooldowns")
+    p_cd.add_argument("cooldown_action", nargs="?", default="status", choices=("status", "clear"))
+    p_cd.add_argument("host", nargs="?", default="all", help="Hostname to clear (or 'all')")
+    p_cd.add_argument("--env-file", type=Path, default=None)
+
     def positive_limit(raw: str) -> int:
         try:
             val = int(raw)
@@ -1025,6 +1728,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             raise argparse.ArgumentTypeError("limit must be an integer") from exc
         if val < 1 or val > 20:
             raise argparse.ArgumentTypeError("limit must be between 1 and 20")
+        return val
+
+    def keenable_limit(raw: str) -> int:
+        try:
+            val = int(raw)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("limit must be an integer") from exc
+        if val < 1 or val > 50:
+            raise argparse.ArgumentTypeError("limit must be between 1 and 50")
         return val
 
     def positive_timeout(raw: str) -> float:
@@ -1045,14 +1757,37 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             raise argparse.ArgumentTypeError("max-output-chars must be between 500 and 200000")
         return val
 
-    def add_common(p: argparse.ArgumentParser) -> None:
+    def preview_chars_type(raw: str) -> int:
+        try:
+            val = int(raw)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("preview-chars must be an integer") from exc
+        if val < 40 or val > 4000:
+            raise argparse.ArgumentTypeError("preview-chars must be between 40 and 4000")
+        return val
+
+    def workers_type(raw: str) -> int:
+        try:
+            val = int(raw)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("max-workers must be an integer") from exc
+        if val < 1 or val > 8:
+            raise argparse.ArgumentTypeError("max-workers must be between 1 and 8")
+        return val
+
+    def add_common(p: argparse.ArgumentParser, *, limit_type=positive_limit) -> None:
         p.add_argument("query", help="Search query")
-        p.add_argument("--limit", type=positive_limit, default=5)
+        p.add_argument("--limit", type=limit_type, default=5)
         p.add_argument("--format", dest="output_format", choices=("md", "json"), default="md")
         p.add_argument("--max-output-chars", type=positive_chars, default=DEFAULT_MAX_OUTPUT_CHARS)
         p.add_argument("--timeout", type=positive_timeout, default=DEFAULT_TIMEOUT_SECS)
         p.add_argument("--env-file", type=Path, default=None)
         p.add_argument("--endpoint", default=None, help="Override API endpoint (testing only)")
+        p.add_argument("--archive", action="store_true", help="Archive full normalized result JSON locally for zero-cost readback")
+        p.add_argument("--archive-file", type=Path, default=None, help="Explicit path to save full archive JSON (implies --archive)")
+        p.add_argument("--view", choices=("full", "compact"), default="full")
+        p.add_argument("--content", choices=("full", "preview", "none"), default="full")
+        p.add_argument("--preview-chars", type=preview_chars_type, default=DEFAULT_PREVIEW_CHARS)
 
     p_exa = sub.add_parser("exa", help="Search via Exa REST API (x-api-key)")
     add_common(p_exa)
@@ -1092,15 +1827,65 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add_common(p_db)
     p_db.add_argument("--version", choices=("global", "custom"), default="global", help="API version (default: global)")
 
+    p_kn = sub.add_parser("keenable", help="Search via Keenable REST API (keyless public endpoint, per-IP hourly limit; optional KEENABLE_API_KEY with monthly free allowance)")
+    add_common(p_kn, limit_type=keenable_limit)
+    p_kn.add_argument("--no-key", action="store_true", help="Force public keyless mode")
+    p_kn.add_argument("--site", default=None, help="Restrict search to a target domain")
+    p_kn.add_argument("--published-after", default=None, help="Filter results published after YYYY-MM-DD")
+    p_kn.add_argument("--published-before", default=None, help="Filter results published before YYYY-MM-DD")
+    p_kn.add_argument("--objective", default=None, help="Optional search objective for reranking (max 1000 chars)")
+
+    p_ddg = sub.add_parser("ddg", help="Search via DuckDuckGo HTML keyless endpoint (host-paced + CAPTCHA cooldown)")
+    add_common(p_ddg)
+    p_ddg.add_argument("--timelimit", choices=("d", "w", "m", "y"), default=None)
+
+    p_bing = sub.add_parser("bing", help="Search via Bing CN keyless endpoint (Base64 redirect unwrap + CAPTCHA cooldown)")
+    add_common(p_bing)
+    p_bing.add_argument("--timelimit", choices=("d", "w", "m"), default=None)
+
+    p_wiki = sub.add_parser("wikipedia", help="Search via official MediaWiki API (keyless, en/zh)")
+    add_common(p_wiki)
+    p_wiki.add_argument("--lang", default="en", help="Wikipedia language subdomain (default: en, e.g. zh)")
+
+    p_multi = sub.add_parser("multi", help="Concurrent multi-provider search with URL deduplication, compact view, and local archive")
+    p_multi.add_argument("query", help="Search query")
+    p_multi.add_argument("--providers", action="append", default=[], help="Comma-separated providers (e.g. keenable,ddg,bing)")
+    p_multi.add_argument("--group", choices=tuple(MULTI_GROUPS.keys()), default=None, help="Preset group (default: keyless)")
+    p_multi.add_argument("--limit", type=positive_limit, default=5, help="Max results per channel (default: 5)")
+    p_multi.add_argument("--max-workers", type=workers_type, default=4, help="Max concurrent channels (default: 4)")
+    p_multi.add_argument("--timeout", type=positive_timeout, default=30.0, help="Batch deadline in seconds (default: 30)")
+    p_multi.add_argument("--view", choices=("compact", "full"), default="compact")
+    p_multi.add_argument("--content", choices=("preview", "full", "none"), default="preview")
+    p_multi.add_argument("--preview-chars", type=preview_chars_type, default=DEFAULT_PREVIEW_CHARS)
+    p_multi.add_argument("--no-dedup", action="store_true", help="Disable canonical URL deduplication")
+    p_multi.add_argument("--no-archive", action="store_true", help="Do not write local full-result archive JSON")
+    p_multi.add_argument("--archive-file", type=Path, default=None, help="Explicit path to save full archive JSON")
+    p_multi.add_argument("--lang", default="en", help="Language for wikipedia channel when included")
+    p_multi.add_argument("--format", dest="output_format", choices=("md", "json"), default="md")
+    p_multi.add_argument("--max-output-chars", type=positive_chars, default=DEFAULT_MAX_OUTPUT_CHARS)
+    p_multi.add_argument("--env-file", type=Path, default=None)
+
+    p_read = sub.add_parser("read", help="Read full unclipped items by ID from a local search archive (0 network/API cost)")
+    p_read.add_argument("--from-file", type=Path, required=True, help="Path to local search archive JSON")
+    p_read.add_argument("--ids", type=int, nargs="+", required=True, help="1-based result IDs to read")
+    p_read.add_argument("--format", dest="output_format", choices=("md", "json"), default="md")
+    p_read.add_argument("--max-output-chars", type=positive_chars, default=DEFAULT_MAX_OUTPUT_CHARS)
+
     args = parser.parse_args(argv)
     if args.service in ("yuanbao-quota", "anysearch-quota"):
         args.target = "yuanbao" if args.service == "yuanbao-quota" else "anysearch"
         args.no_probe = False
-    if args.service not in ("status", "quota", "guard", "yuanbao-quota", "anysearch-quota"):
+    if args.service not in ("status", "quota", "guard", "cooldown", "read", "yuanbao-quota", "anysearch-quota"):
         if not args.query.strip():
             parser.error("query must not be empty")
         if args.service == "exa" and args.days is not None and args.days < 1:
             parser.error("--days must be >= 1")
+        lang = getattr(args, "lang", None)
+        if lang is not None and (not lang.strip().isalpha() or len(lang.strip()) > 8):
+            parser.error("--lang must be a Wikipedia language code such as en or zh")
+        archive_file = getattr(args, "archive_file", None)
+        if archive_file is not None and Path(archive_file).expanduser().exists():
+            parser.error(f"--archive-file already exists, refusing to overwrite: {archive_file}")
     return args
 
 
@@ -1112,6 +1897,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_quota(args)
     if args.service == "guard":
         return run_guard_cmd(args)
+    if args.service == "cooldown":
+        return run_cooldown_cmd(args)
+    if args.service == "read":
+        return run_read_cmd(args)
+    if args.service == "multi":
+        return run_multi_cmd(args)
 
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     auth_mode = "unknown"
@@ -1131,15 +1922,65 @@ def main(argv: list[str] | None = None) -> int:
                 **extra,
             )
             return 0
-        if args.output_format == "json":
-            rendered = json.dumps({"service": args.service, "query": args.query, "results": items},
-                                  ensure_ascii=False, indent=2) + "\n"
+
+        should_archive = bool(getattr(args, "archive", False) or getattr(args, "archive_file", None))
+        view = getattr(args, "view", "full")
+        content_mode = getattr(args, "content", "full")
+        preview_chars = getattr(args, "preview_chars", DEFAULT_PREVIEW_CHARS)
+        archive_file_str: str | None = None
+        archive_error: str | None = None
+
+        if should_archive or view != "full" or content_mode != "full":
+            indexed_items = [{**row, "id": idx} for idx, row in enumerate(items, 1)]
+            envelope: dict = {
+                "service": args.service,
+                "query": args.query,
+                "fetched_at": fetched_at,
+                "results": indexed_items,
+            }
+            if should_archive:
+                try:
+                    saved = archive_search_result(envelope, archive_path=getattr(args, "archive_file", None))
+                    archive_file_str = str(saved)
+                    envelope["archive_file"] = archive_file_str
+                except OSError as exc:
+                    # Search already succeeded and was settled; surface the archive failure without
+                    # misreporting it as a request failure.
+                    archive_error = f"archive write failed: {exc}"
+            projected = project_search_view(
+                envelope,
+                view=view,
+                content_mode=content_mode,
+                preview_chars=preview_chars,
+            )
+            display_items = projected["results"]
+            if args.output_format == "json":
+                rendered = json.dumps(projected, ensure_ascii=False, indent=2) + "\n"
+            else:
+                hdr = [f"Archive: {archive_file_str}"] if archive_file_str else None
+                rendered = render_markdown(
+                    args.service,
+                    args.query,
+                    display_items,
+                    header_lines=hdr,
+                    archive_file=archive_file_str,
+                )
         else:
-            rendered = render_markdown(args.service, args.query, items)
+            if args.output_format == "json":
+                rendered = json.dumps({"service": args.service, "query": args.query, "results": items},
+                                      ensure_ascii=False, indent=2) + "\n"
+            else:
+                rendered = render_markdown(args.service, args.query, items)
+
         truncated = len(rendered) > args.max_output_chars
         if truncated:
             marker = "\n[TRUNCATED: bounded preview; increase --max-output-chars for more.]\n"
             rendered = rendered[: args.max_output_chars - len(marker)].rstrip() + marker
+        status_extra = dict(extra)
+        if archive_file_str:
+            status_extra["archive_file"] = archive_file_str
+        if archive_error:
+            status_extra["archive_error"] = archive_error
         emit_status(
             service=args.service,
             status="partial" if truncated else "ok",
@@ -1149,7 +1990,7 @@ def main(argv: list[str] | None = None) -> int:
             result_count=len(items),
             output_chars=len(rendered),
             truncated=truncated,
-            **extra,
+            **status_extra,
         )
         sys.stdout.write(rendered)
         return 3 if truncated else 0
@@ -1163,6 +2004,18 @@ def main(argv: list[str] | None = None) -> int:
             truncated=False,
             **exc.extra,
             error=exc.to_error_dict(),
+        )
+        return 1
+    except HostBlockedError as exc:
+        emit_status(
+            service=args.service,
+            status="error",
+            auth_mode=auth_mode,
+            key_source=key_source,
+            fetched_at=fetched_at,
+            truncated=False,
+            **exc.to_extra(),
+            error={"code": exc.code, "message": str(exc)},
         )
         return 1
     except urllib.error.HTTPError as exc:
@@ -1205,6 +2058,23 @@ def main(argv: list[str] | None = None) -> int:
             truncated=False,
             error={"code": "REQUEST_FAILED" if _is_preconnect_error(exc) else "OUTCOME_UNKNOWN",
                    "message": f"{args.service} request failed or timed out"},
+        )
+        return 1
+    except (ValueError, sqlite3.Error) as exc:
+        if isinstance(exc, sqlite3.Error):
+            code = "STATE_ERROR"
+        elif isinstance(exc, json.JSONDecodeError):
+            code = "INVALID_JSON"
+        else:
+            code = "INVALID_RESPONSE"
+        emit_status(
+            service=args.service,
+            status="error",
+            auth_mode=auth_mode,
+            key_source=key_source,
+            fetched_at=fetched_at,
+            truncated=False,
+            error={"code": code, "message": f"{args.service}: {str(exc)[:200]}"},
         )
         return 1
 

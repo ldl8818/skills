@@ -2,17 +2,17 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.7.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
+用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.8.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
 ![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
 
 ### 你能直接感受到的几个好处
 
-- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路搜索，按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。全部 5 路统一走 `scripts/quota_guard.py` 防扣费门禁（预占 → 请求 → 结算、配置只许调严、持久开关 `guard disable/enable` 与一键查账 `quota all`）：服务端 402 硬停的 AnySearch / Tavily / Exa 默认余量 `0` 用满免费额度；后付费风险的腾讯元宝默认留极小安全垫 `3`（实时查官方余量）、豆包按月总次数 `500` 留安全垫 `5`。
+- **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路 Key 通道，外加 Keenable、DuckDuckGo、Bing、Wikipedia 四路免 Key 通道（跨进程频控与 429／验证码冷却，绝不绕过验证码），按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。选路顺序只写在 `scripts/search_routes.py` 一处，MCP `search_web` 与 `multi` 自动派生，文档与架构图源由契约测试逐条比对。全部 9 路统一走 `scripts/quota_guard.py` 防扣费门禁（预占 → 请求 → 结算、配置只许调严、持久开关 `guard disable/enable` 与一键查账 `quota all`）：服务端 402 硬停的 AnySearch / Tavily / Exa 默认余量 `0` 用满免费额度；后付费风险的腾讯元宝默认留极小安全垫 `3`（实时查官方余量）、豆包按月总次数 `500` 留安全垫 `5`；配了 Key 的 Keenable 按月 100,000 次免费额计数，一旦响应标记动用付费余额即永久熔断。`multi` 可并发多源搜索并按 URL 去重，默认精简输出、完整结果落本地归档，需要深读时 `read --ids` 零成本读回。
 - **主流平台一套打通，入口不打架**：完整融合 Agent Reach（14 个原生渠道、40 个动作）与 OpenCLI（170 个站点、1,289 条公开命令，托管兼容至 2.0.3），并把竞争 Skill 留在自动发现之外。公众号、小红书、X / Twitter、YouTube、B站、抖音、V2EX、Reddit 都能直接一句话查。
 - **静默拿重点，不乱开浏览器**：小红书笔记、B站字幕支持同入口 ego 原生执行并按需裁剪字段，省时间也省 Token；确需浏览器做动态读取或本地 UI 验收时按任务独立管理生命周期，用完自动关闭标签页。
 - **网站改版不卡死日常思路**：日常查资料碰到平台改版失效（排除登录、风控、断连），允许先切 `ego-lite` 兜底 1 次把结果交给你，顺带标出失效动作；只有明确要修适配器时才进入最多 3 轮维护修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。登录、验证码和风控一律交接人工（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
-- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 378 项 Python + 91 项 Node 离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
+- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 449 项 Python + 91 项 Node 离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
 
 > 浏览器选路规则：本地 UI 开发与验收优先使用当前桌面客户端内置浏览器面板，无可用面板或能力不足时用 `ego-lite`；其他确需浏览器的任务统一按 [浏览器选路「操作前选路」](references/浏览器选路.md#操作前选路) 核实后走 `ego-lite`，不可用时报告阻塞，不切 Chrome 或其他浏览器。完整能力见 [Agent Reach 融合](references/Agent-Reach融合.md) 与 [OpenCLI 融合](references/OpenCLI融合.md)，选路见 [任务选路](references/任务选路.md)。
 
@@ -20,11 +20,11 @@
 
 直接描述要找什么、时间范围和期望结果即可，不必先指定工具。lookup 负责选择路径和核验证据，实际读取由下面列出的工具完成；工具与账号需要在当前环境可用。
 
-历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.7.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
+历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.8.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
 
 | 类别 | 可以直接提出的请求 | 调用的能力 | 已验证范围与使用条件 |
 |---|---|---|---|
-| 全网搜索与近期资讯 | 找近一周的 AI 工具更新，附原始出处和发布时间。 | `scripts/web-search.py`（统一读取本机 `~/.config/lookup/search.env`：国内优先 AnySearch → 腾讯元宝 WSA → 豆包；海外优先 Exa → Tavily → AnySearch）、`mcporter` 兜底与宿主搜索 | AnySearch（Developer Key）、腾讯元宝 WSA、豆包（global）、Exa（API Key / OAuth / 免 Key）、Tavily（API Key / OAuth）与 Context7 均已实网验通。时间缺失时不能认定为近期。 |
+| 全网搜索与近期资讯 | 找近一周的 AI 工具更新，附原始出处和发布时间。 | `scripts/web-search.py`（统一读取本机 `~/.config/lookup/search.env`：国内优先 <!-- search-route-prefix:china -->AnySearch → 腾讯元宝 WSA → 豆包；海外优先 <!-- search-route-prefix:global -->Exa → Tavily → Keenable → AnySearch → DuckDuckGo；`multi` 多源并发）、`mcporter` 兜底与宿主搜索 | AnySearch（Developer Key）、腾讯元宝 WSA、豆包（global）、Exa（API Key / OAuth / 免 Key）、Tavily（API Key / OAuth）与 Context7 均已实网验通。时间缺失时不能认定为近期。 |
 | 官方资料与技术核实 | 查这个库当前版本的超时默认值，说明和旧版本有什么不同。 | 本地源码／类型定义、`scripts/context7.py`（Context7 API）、官方文档、GitHub、搜索 | 已真实核对官方参数及版本差异；教程和摘要只用于定位，结论需对应版本原文，Context7 须核对 `search_version` 与官方 sources。 |
 | 普通网页阅读 | 总结这篇博客的核心观点，不用保存全文。 | 原站 HTTP、本地正文提取；动态页使用浏览器 | 真实博客正文读取通过；登录页、动态壳和截断内容须补证，不能直接当正文。 |
 | 多来源研究 | 比较这两篇文章的结论，解释样本和统计口径为何不同。 | 原文检索、来源比对和研究综合规则 | 不同样本与条件的合成材料已受控验证；转载数量不代表独立来源数量。 |
@@ -43,7 +43,7 @@
 
 | 平台与请求示例 | 可调用的路径 | 已真实验证 | 依赖环境或尚未完整验证 |
 |---|---|---|---|
-| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | 腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
+| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | <!-- search-route:weixin -->腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
 | X：看看最近两天某工具的讨论，附作者、时间和原帖。 | OpenCLI 搜索、thread／download等适用动作，按缺口补证 | 两类搜索、原 thread 动作与单帖原图下载 | thread包含回复，须按作者和回复关系区分；单帖下载的2.0.2补丁与覆盖见执行参考。完整作者时间线和评论全量仍未逐一验收。 |
 | 小红书：读这篇笔记，并下载它的全部图片。 | 优先 OpenCLI search／note／download，按实际动作缺口换路 | 新版搜索布局修复后返回5条候选，同一笔记正文与6张图片经 CLI 复验 | 新布局需定向 override；历史 `SECURITY_BLOCK` 不代表当前所有动作失效，当前挑战仍停止相关操作。依赖指定 Profile 登录态与完整访问链接。 |
 | B站：找最新教程，说明视频实际讲了什么。 | OpenCLI、可选 bili-cli、Ego Lite | OpenCLI 取得685段字幕，浏览器核对及最新发布排序通过 | 字幕需能获取且语义可靠；未逐一验证全部 CLI 动作，也未完整观看全部画面。 |
@@ -65,7 +65,7 @@ uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
 | `read_x_post` | X 精确单帖与引用帖（兼容） |
 | `read_url` | X、小红书笔记、公众号原文、YouTube/B站字幕、抖音详情、公开 HTTPS 静态正文 |
 | `search_platform` | X、小红书、公众号、YouTube、B站、抖音、Reddit |
-| `search_web` | 按地区使用已配置的免费额度，沿用 QuotaGuard。仅缺 Key 时允许 Exa / Tavily 官方匿名入口，同一服务只试一次 |
+| `search_web` | 按地区沿用 QuotaGuard 走已配置免费额度与免 Key 引擎（Keenable／DuckDuckGo），顺序与 `scripts/search_routes.py` 单源一致；仅缺 Key 时允许 Exa / Tavily 官方匿名入口，同一服务只试一次 |
 | `read_comments` | 小红书公开可见评论 |
 | `read_media` | 支持平台的图片地址、媒体元数据或字幕，不下载或声称读取画面 |
 | `get_user_posts` | X 用户名、抖音 sec_uid |
@@ -176,7 +176,7 @@ Ego 原操作已完成或取消后，可用 `lookup upgrade ego-browser --retry`
 
 ## 按需依赖
 
-统一 API Key 直连（`scripts/web-search.py` 读取 `~/.config/lookup/search.env`，模板见 [`.env.example`](.env.example)）与 `mcporter` 兜底配置及额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。选路按内容来源而非语言：微信生态优先腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；普通国内优先 AnySearch → 腾讯元宝 WSA → 豆包 → OpenCLI（命中平台）→ Tavily → Exa → `ego-lite`；海外／技术优先 Exa → Tavily → AnySearch → 腾讯元宝 WSA → OpenCLI → `ego-lite`。Exa 免 Key 独立自检继续保留；上表其他平台沿用注明的既有基线。
+统一 API Key 直连（`scripts/web-search.py` 读取 `~/.config/lookup/search.env`，模板见 [`.env.example`](.env.example)）与 `mcporter` 兜底配置及额度切换见 [搜索服务接入与验证](references/search-routing.md#搜索服务接入与验证)。选路按内容来源而非语言：微信生态优先<!-- search-route:weixin -->腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；普通国内优先 <!-- search-route:china -->AnySearch → 腾讯元宝 WSA → 豆包 → OpenCLI（命中平台）→ Tavily → Exa → `ego-lite`；海外／技术优先 <!-- search-route:global -->Exa → Tavily → Keenable → AnySearch → DuckDuckGo → 腾讯元宝 WSA → OpenCLI → `ego-lite`（Bing、Wikipedia 按需直调）。Exa 免 Key 独立自检继续保留；上表其他平台沿用注明的既有基线。
 
 | 依赖 | 用途与边界 |
 |---|---|
@@ -186,7 +186,7 @@ Ego 原操作已完成或取消后，可用 `lookup upgrade ego-browser --retry`
 | yt-dlp 与其要求的 JS runtime | YouTube 搜索及人工／自动字幕 |
 | ffmpeg／ffprobe 与可用 ASR | 按需核对、转换媒体和转写音轨；模型或服务需另行配置 |
 | bili-cli | B站搜索／详情／音频的可选直接路径 |
-| `scripts/web-search.py`（`search.env`）与可选 `mcporter` | 统一标准库五通道搜索（AnySearch／元宝 WSA／豆包／Exa／Tavily）及可选 MCP 兜底，不要求全部安装 |
+| `scripts/web-search.py`（`search.env`）与可选 `mcporter` | 统一标准库九通道搜索（Key 通道 AnySearch／元宝 WSA／豆包／Exa／Tavily，免 Key 通道 Keenable／DuckDuckGo／Bing／Wikipedia，`multi` 并发与 `read` 归档回读）及可选 MCP 兜底，不要求全部安装 |
 | Agent Reach 融合引擎 | 完整原始资料随包；需要时用 `scripts/reach.py prepare` 准备私有 Python 环境，诊断、配置和转写通过同一来源执行；不注册额外 Skill |
 | python3、curl、jq | 正文提取、结果处理和 OpenCLI 门禁／合约检查 |
 | ego lite 与随包执行指南 | 按浏览器路由选中后用 `ego-browser skill` 读取正式接口；平台抓取仍遵守修复门槛，不注册额外自动入口 |

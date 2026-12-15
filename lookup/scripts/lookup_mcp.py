@@ -25,6 +25,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import fetch_local
+import search_routes
 
 ROOT = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("lookup_x_post", ROOT / "x-post-mcp.py")
@@ -69,10 +70,12 @@ KEYLESS_PROVIDERS: dict[str, tuple[str, dict[str, str], str]] = {
     "exa": ("https://mcp.exa.ai/mcp", {}, "web_search_exa"),
     "tavily": ("https://mcp.tavily.com/mcp/", {"X-Tavily-Access-Mode": "keyless"}, "tavily_search"),
 }
-# Free-quota chain via web-search.py + quota_guard.py; keyless MCP endpoints are the last resort.
-KEYED_ORDER = {"china": ("anysearch", "yuanbao", "doubao", "tavily", "exa"),
-               "global": ("exa", "tavily", "anysearch", "yuanbao", "doubao")}
-KEYLESS_ORDER = {"china": ("tavily", "exa"), "global": ("exa", "tavily")}
+# Derived from search_routes.py (single routing source); never hard-code provider order here.
+# Phase 1 runs web-search.py + quota_guard.py (keyed free quotas and keyless engines);
+# official keyless MCP endpoints of providers whose key is missing are the last resort.
+KEYED_ORDER = {r: search_routes.ROUTES[r] for r in search_routes.MCP_REGIONS}
+KEYLESS_ORDER = {r: search_routes.anonymous_fallback(r) for r in search_routes.MCP_REGIONS}
+KEYLESS_ENGINES = frozenset(search_routes.KEYLESS_PROVIDERS)
 ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,59}")
 
 def fail(source: str, code: str) -> dict[str, Any]:
@@ -670,7 +673,7 @@ def keyed_search(provider: str, query: str, limit: int) -> tuple[list[dict[str, 
     return (rows[:limit], "OK") if rows else (None, "NO_VERIFIABLE_CONTENT")
 
 async def search_web(query: str, limit: int = 5, region: Literal["global","china"]="global") -> dict[str,Any]:
-    """Search the web: free-quota keyed providers via lookup's QuotaGuard (china: AnySearch->Yuanbao->Doubao->Tavily->Exa; global: Exa->Tavily->AnySearch->Yuanbao->Doubao), then official keyless Exa/Tavily. Never paid overage, crawl, research or automatic login."""
+    # Tool description is generated from search_routes.py right after this function.
     if not query_ok(query) or not limit_ok(limit) or region not in ("global","china"): return fail("lookup","INVALID_ARGUMENTS")
     chain: list[dict[str, str]] = []
     # A provider may be used once. Anonymous access is only for missing keys,
@@ -681,13 +684,16 @@ async def search_web(query: str, limit: int = 5, region: Literal["global","china
     for provider in KEYED_ORDER[region]:
         try:
             disabled = search_disabled(provider)
-            configured = not disabled and keyed_configured(provider)
+            has_key = not disabled and keyed_configured(provider)
         except Exception:  # Configuration and guard errors must never enable anonymous access.
             return dict(fail("lookup", "SEARCH_CONFIG_UNAVAILABLE"), fallback_chain=chain)
-        if not configured:
+        # Keyless engines (Keenable public, DuckDuckGo...) need no key and carry no billing risk.
+        keyless_engine = provider in KEYLESS_ENGINES and not has_key
+        mode = "keyless" if keyless_engine else "free_quota"
+        if not (has_key or (keyless_engine and not disabled)):
             if not disabled:
                 anonymous.add(provider)
-            chain.append({"provider": provider, "mode": "free_quota",
+            chain.append({"provider": provider, "mode": mode,
                           "error": "SERVICE_DISABLED" if disabled else "KEY_NOT_CONFIGURED"})
             continue
         try:
@@ -700,13 +706,14 @@ async def search_web(query: str, limit: int = 5, region: Literal["global","china
             rows, code = None, "OUTCOME_UNKNOWN"
         if rows is None:
             out = fail(provider, code)
-            chain.append({"provider": provider, "mode": "free_quota", "error": code})
-            if code == "OUTCOME_UNKNOWN":
+            chain.append({"provider": provider, "mode": mode, "error": code})
+            # An unknown outcome may have consumed quota, so stop; keyless engines cost nothing.
+            if code == "OUTCOME_UNKNOWN" and not keyless_engine:
                 return dict(out, fallback_chain=chain)
             continue
-        chain.append({"provider": provider, "mode": "free_quota", "status": "ok"})
+        chain.append({"provider": provider, "mode": mode, "status": "ok"})
         return bounded(result(provider, rows, missing_fields=["search_snippets_not_full_content"],
-                              cost_mode="free_quota", region=region, returned_rows=len(rows), fallback_chain=chain))
+                              cost_mode=mode, region=region, returned_rows=len(rows), fallback_chain=chain))
     for provider in KEYLESS_ORDER[region]:
         if provider not in anonymous:
             continue
@@ -727,6 +734,13 @@ async def search_web(query: str, limit: int = 5, region: Literal["global","china
         out["region"] = region
         return bounded(out)
     return out
+
+search_web.__doc__ = (
+    "Search the web through lookup's QuotaGuard: configured free quotas plus keyless engines "
+    f"(china: {search_routes.describe('china')}; global: {search_routes.describe('global')}), "
+    "then official keyless Exa/Tavily for providers without a key. "
+    "Never paid overage, CAPTCHA bypass, crawl, research or automatic login."
+)
 
 def get_docs(query: str, library: str = "", version: str = "") -> dict[str,Any]:
     """Query Context7 technical documentation anonymously, with optional library/version."""
@@ -756,7 +770,7 @@ def get_capabilities() -> dict[str,Any]:
             "web_search":[*KEYED_ORDER["china"],*(p+"-keyless" for p in KEYLESS_ORDER["global"])],
             "web_search_order":{r:[*KEYED_ORDER[r],*(p+"-keyless" for p in KEYLESS_ORDER[r])] for r in KEYED_ORDER},
             "docs":["context7-anonymous"],
-            "limitations":["no write/download/interactive browser","Xiaohongshu requires signed note URL or recent same-provider search","short links require original URL","subtitles/metadata are not visual evidence","keyed web search uses only configured free quotas under lookup QuotaGuard and skips providers without keys; no paid overage or account fallback","admitted routes are not live health checks"]}
+            "limitations":["no write/download/interactive browser","Xiaohongshu requires signed note URL or recent same-provider search","short links require original URL","subtitles/metadata are not visual evidence","keyed web search uses only configured free quotas under lookup QuotaGuard and skips providers without keys; keyless engines run under cross-process host rate limits and stop on CAPTCHA; no paid overage or account fallback","admitted routes are not live health checks"]}
 
 def _offload(fn):
     if inspect.iscoroutinefunction(fn) or fn is get_capabilities:

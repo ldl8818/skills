@@ -220,6 +220,13 @@ if [[ "$py_count" -gt 0 && "$py_bad" -eq 0 ]]; then
   ok "全部 ${py_count} 个 Python 脚本语法通过"
 fi
 
+# 搜索路由单源（search_routes.py）与 MCP、文档、架构图源的契约，纯离线。
+if route_out=$(cd "$SKILL_DIR" && python3 -B -m unittest tests.test_search_routes_contract 2>&1); then
+  ok "搜索路由契约一致（代码、MCP、文档与架构图源）"
+else
+  bad "搜索路由契约漂移：$(printf '%s' "$route_out" | grep -m1 -E 'drifted|missing|not a prefix|unrecognised|must not' | cut -c1-200)"
+fi
+
 RUNNER_OK=0
 runner_stderr=$(mktemp "$TEMP_ROOT/lookup-selftest-version.XXXXXX")
 TEMP_FILES+=("$runner_stderr")

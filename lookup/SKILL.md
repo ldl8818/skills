@@ -4,7 +4,7 @@ description: "全网搜索（元宝/AnySearch/豆包/Exa/Tavily 免费优先）�
 when_to_use: "小红书、推特、Twitter、X、YouTube、抖音、Douyin、B站、Bilibili、公众号、ego-lite、ego-browser、全网搜索、联网搜索、查官方资料、查库文档、Context7、读这个链接、平台搜索与评论、招聘与职位、行情与 RSS、在线字幕与播客转写、配置或诊断联网工具、OpenCLI 能力与适配器或插件维护、操作网页、选择浏览器、验收本地页面、web search、read URL、browser automation、lookup update、lookup upgrade、更新 lookup、更新 lookup 上游"
 dispatch_intent: "统一承接全网搜索、主流平台内容检索与浏览器任务，按成本分层默认免费优先选路并核验证据；指定视频链接下载落盘与多模态逐字稿预处理交给 video-downloader；已安装 skill-manager 时，lookup 本体与上游更新由 skill-manager 发起并委派自身维护器，未安装时由 lookup 直接承接更新维护并保留终端入口。"
 metadata:
-  version: "2.7.0"
+  version: "2.8.0"
   source: local
 ---
 
@@ -18,15 +18,16 @@ metadata:
 
 | 任务目标 | 层级 | 首选通道与入口 | 说明与边界 |
 |---|---|---|---|
-| **国内主题全网搜索** | `T1`→`T0` | `anysearch` → `yuanbao` → `doubao` → OpenCLI（命中平台）→ `tavily` → `exa` → `ego-lite` | 普通国内先用 AnySearch（日2,000）→ 元宝 WSA → 豆包（月500）；免费 API 耗尽优先 OpenCLI 零费用通道，再借 Tavily／Exa 免费额，最终 `ego-lite` 兜底，绝不走付费；统一读 `~/.config/lookup/search.env`，详见 [search-routing.md](references/search-routing.md#成本分层与免费顺序) |
-| **海外／技术全网搜索** | `T1`→`T0` | `exa` → `tavily` → `anysearch` → `yuanbao` → OpenCLI（命中平台）→ `ego-lite` | 本机 `search.env` API Key 优先（缺 Key 退回 `mcporter` 账号／免 Key），免费 API 耗尽再依次退至 OpenCLI 与 `ego-lite`；详见 [search-routing.md](references/search-routing.md#统一-api-key-直连入口推荐) |
+| **国内主题全网搜索** | `T1`→`T0` | <!-- search-route:china -->`anysearch` → `yuanbao` → `doubao` → OpenCLI（命中平台）→ `tavily` → `exa` → `ego-lite` | 普通国内先用 AnySearch（日2,000）→ 元宝 WSA → 豆包（月500）；免费 API 耗尽优先 OpenCLI 零费用通道，再借 Tavily／Exa 免费额，最终 `ego-lite` 兜底，绝不走付费；统一读 `~/.config/lookup/search.env`，详见 [search-routing.md](references/search-routing.md#成本分层与免费顺序) |
+| **海外／技术全网搜索** | `T1`→`T0` | <!-- search-route:global -->`exa` → `tavily` → `keenable` → `anysearch` → `ddg` → `yuanbao` → OpenCLI → `ego-lite` | 本机 `search.env` API Key 优先，免费额耗尽或免 Key 场景可直走 `keenable`（免 Key 按 IP 每小时限流）／`ddg`／`bing`／`wikipedia`（含跨进程频控与 429／验证码冷却）；详见 [search-routing.md](references/search-routing.md#统一-api-key-直连入口推荐) |
+| **多源并发聚合与按 ID 回读** | `T0`/`T1` | `python3 scripts/web-search.py multi "<词>" --group keyless\|global\|china`；`read --from-file <归档> --ids 1 2` | 并发拉取多渠道并自动解包 Bing／Yahoo／DDG 跳转链做 URL 去重；默认 `compact` + `preview` 低上下文输出并落盘完整归档，`read` 零网络／零额度读回完整条目 |
 | **第三方库／框架版本文档** | `T1` | `python3 scripts/context7.py "<问题>" [--library <库名>] [--version <版本>]` | 已装依赖先读本地源码／类型；自动读取 `search.env`（兼容 `context7.env`，无则匿名），核对 `search_version` 与来源 |
 | **小红书**（搜／笔记／评论／下图文） | `T0` | `node scripts/opencli-run.mjs xiaohongshu <search\|note\|comments\|download> ...` | 保留完整 `access_url` 与 `xsec_token`；需裁剪字段加 `--lookup-fields` |
 | **X / Twitter**（搜／长文／推文串） | `T0` | `node scripts/opencli-run.mjs twitter <search\|tweets\|thread\|article\|download> ...` | 最新讨论用 `--product live`；短帖足够不追详情 |
 | **YouTube**（搜索／字幕） | `T0` | `yt-dlp`（搜索与字幕）→ `opencli-run.mjs youtube transcript` | 字幕清洗用 `scripts/clean-subtitles.py`；下载落盘与视觉逐字稿交 `video-downloader` |
 | **B站**（搜索／详情／字幕） | `T0` | `bili`（搜索／详情）或 `opencli-run.mjs bilibili <search\|subtitle>` | 字幕与音频分别验收；下载落盘交 `video-downloader` |
 | **抖音**（搜索／详情） | `T0` | `opencli-run.mjs douyin <search\|detail\|user-videos>` | 不可见互动占位0视为未知；下载落盘与多模态转写交 `video-downloader` |
-| **公众号**（搜索／保存） | `T1`→`T0` | 搜索：`yuanbao` → `anysearch` → `opencli-run.mjs weixin search` → `ego-lite`；保存：`opencli-run.mjs weixin download` | 微信生态优先元宝 WSA（统一 `quota_guard` 实时核余量，剩 `<=3` 硬停）→ AnySearch → OpenCLI 微信通道（搜狗中转链需跳转解析）→ `ego-lite` + `ego-browser` 最终兜底，见 [weixin-article.md](references/weixin-article.md) |
+| **公众号**（搜索／保存） | `T1`→`T0` | 搜索：<!-- search-route:weixin -->`yuanbao` → `anysearch` → `opencli-run.mjs weixin search` → `ego-lite`；保存：`opencli-run.mjs weixin download` | 微信生态优先元宝 WSA（统一 `quota_guard` 实时核余量，剩 `<=3` 硬停）→ AnySearch → OpenCLI 微信通道（搜狗中转链需跳转解析）→ `ego-lite` + `ego-browser` 最终兜底，见 [weixin-article.md](references/weixin-article.md) |
 | **已知静态网页正文** | `T0` | `bash scripts/fetch.sh "<url>"` | 仅请求原站本地提取；公开 URL 允许外发时可选 Jina |
 | **动态页／交互／登录／平台兜底** | `T0` | `ego-lite`（执行 `ego-browser skill` + `scripts/ego-run.mjs`） | 确需浏览器前先执行 [浏览器选路](references/浏览器选路.md#操作前选路)，禁用 Chrome 替代 |
 | **本地 Web UI 开发验收** | `T0` | 当前桌面客户端内置浏览器面板 → 无面板则 `ego-lite` | 转线上页面时重新选路；临时验收结束默认关闭空间 |

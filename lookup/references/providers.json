@@ -750,7 +750,7 @@
           "cost_tier": "T1"
         }
       ],
-      "_note": "英文查国内主题仍按国内序列（AnySearch → 腾讯元宝 WSA → 豆包）；具体顺序与切换见 search-routing.md。"
+      "_note": "英文查国内主题仍按国内序列；具体顺序以 scripts/search_routes.py 为唯一来源，切换规则见 search-routing.md。"
     },
     "web/search/zh": {
       "desc": "中文全网搜索",
@@ -905,7 +905,7 @@
           "cost_tier": "T1"
         }
       ],
-      "_note": "国内主题优先 AnySearch（腾讯／公众号生态优先元宝 WSA）→ 豆包 → Tavily → Exa；查询语言不决定来源，中文查国外内容按 search-routing.md 的海外／技术顺序执行。"
+      "_note": "国内主题按国内序列（腾讯／公众号生态走微信序列）；查询语言不决定来源，中文查国外内容按海外／技术序列执行。顺序以 scripts/search_routes.py 为唯一来源，切换规则见 search-routing.md。"
     },
     "web/ai-news": {
       "desc": "AI 圈资讯聚合",

@@ -6,7 +6,7 @@ Provides a single declarative policy + reserve/request/settle lifecycle:
   2. Lock-free remote probe (single-flight) when needed
   3. Short-locked re-check & inflight reservation (no network I/O under flock)
   4. Lock-free provider request execution
-  5. Short-locked settlement (ok / no_charge / exhausted / ambiguous)
+  5. Short-locked settlement (ok / no_charge / exhausted / ambiguous / paid_detected)
 
 Design invariants:
   - Fail-closed on corrupt ledger, lock timeout, invalid switches, invalid numeric config,
@@ -99,7 +99,7 @@ class GuardError(Exception):
 class ProviderPolicy:
     name: str
     unit: str  # "call" | "credit" | "usd_micro"
-    period: str  # "utc_day" | "utc_month" | "cst_month" | "remote"
+    period: str  # "utc_hour" | "utc_day" | "utc_month" | "cst_month" | "remote"
     official_allowance: int
     default_reserve: int
     min_reserve: int
@@ -162,6 +162,10 @@ def resolve_state_root() -> Path:
 def period_key_and_reset(period: str, now: datetime | None = None) -> tuple[str, str | None]:
     """Return (period_key, next_reset_iso_shanghai)."""
     dt_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if period == "utc_hour":
+        key = dt_utc.strftime("%Y-%m-%dT%H")
+        nxt_utc = datetime(dt_utc.year, dt_utc.month, dt_utc.day, dt_utc.hour, tzinfo=timezone.utc) + timedelta(hours=1)
+        return key, nxt_utc.astimezone(SHANGHAI_TZ).isoformat()
     if period == "utc_day":
         key = dt_utc.strftime("%Y-%m-%d")
         nxt_utc = datetime(dt_utc.year, dt_utc.month, dt_utc.day, tzinfo=timezone.utc) + timedelta(days=1)
@@ -931,6 +935,18 @@ class QuotaGuard:
                     ledger["recent_events"].append({"ts": now_ts, "units": spent})
                 if spent > int(ledger.get("observed_max_unit", 0)):
                     ledger["observed_max_unit"] = spent
+            elif outcome == "paid_detected":
+                # The call succeeded but the provider reported it was billed to a paid balance:
+                # count it and trip a permanent breaker so no further paid calls can happen.
+                spent = est_units if actual_units is None else max(0, int(actual_units))
+                ledger["used"] += spent
+                if spent > 0:
+                    ledger["recent_events"].append({"ts": now_ts, "units": spent})
+                ledger["breaker"] = {
+                    "kind": "permanent",
+                    "reason": breaker_reason or "paid_usage_detected",
+                    "detected_at": self._now_utc().astimezone(SHANGHAI_TZ).isoformat(),
+                }
             elif outcome == "no_charge":
                 pass
             elif outcome == "ambiguous":

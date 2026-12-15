@@ -38,6 +38,7 @@ skills/
   - 技能名称 `lookup` 在标题、说明及中文文案中统一小写；代码标识符与引用原文保持原格式。
 - **冻结与自管 Skill 维护**：更新第三方或 `update_policy: frozen` Skill 时，按完整上游快照与本地差异合并，保留许可与来源信息，不以摘录、升版或测试通过代替完整性验收。
 - **`neat-freak` 上游维护**：保持自管策略。按需合并 Khazix `main`，用 `audit_upstream.py --repo . --skill neat-freak --upstream <上游检出目录>` 对账，保留轻量收尾、授权范围和部署证据判定。
+- **`lookup` 搜索路由单源**：搜索 API 先后顺序只在 `lookup/scripts/search_routes.py` 定义，MCP `search_web` 与 `multi` 由它派生；文档与架构图源（`lookup/assets/src/`）中的路由链带 `search-route` 隐藏标记，由 `lookup/tests/test_search_routes_contract.py` 校验。改顺序先改该模块、再同步全部标记行并重渲染架构图，不在 MCP 或文档里另写顺序。
 - **改动验收分层**：代码、Hook 或路由变更须跑对应单测与定向场景验证；安装／迁移路径须在干净 HOME 实跑受影响流程；纯文档变更须完成公开红线扫描、相对链接核对与 `CLAUDE.md` 软链检查。
 
 ## 项目红线

@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import lookup_mcp as m
+import search_routes
 
 NOTE = "a" * 24
 SIGNED = f"https://www.xiaohongshu.com/explore/{NOTE}?xsec_token=synthetic&xsec_source=pc_search"
@@ -408,12 +409,13 @@ class SearchWebChainTests(unittest.TestCase):
 
     def test_region_priority_orders(self):
         fail_all = lambda p, q, n: m.fail(p, "RATE_LIMIT")
+        # The order itself is owned by search_routes.py; MCP must follow it exactly.
         out, keyed, keyless = self.run_search("china", keyless=fail_all)
-        self.assertEqual(keyed, ["anysearch", "yuanbao", "doubao", "tavily", "exa"])
+        self.assertEqual(keyed, list(search_routes.ROUTES["china"]))
         self.assertEqual(keyless, [])
         self.assertFalse(out["success"])
         out, keyed, keyless = self.run_search("global", keyless=fail_all)
-        self.assertEqual(keyed, ["exa", "tavily", "anysearch", "yuanbao", "doubao"])
+        self.assertEqual(keyed, list(search_routes.ROUTES["global"]))
         self.assertEqual(keyless, [])
         self.assertEqual([(c["provider"], c["mode"]) for c in out["fallback_chain"]],
                          [(p, "free_quota") for p in keyed] + [(p, "keyless") for p in keyless])
@@ -448,12 +450,19 @@ class SearchWebChainTests(unittest.TestCase):
             {"provider":"tavily","mode":"free_quota","status":"ok"}])
 
     def test_zero_key_environment_falls_back_to_keyless(self):
+        # Keyless engines still run without keys; when they fail, official keyless Exa/Tavily follow.
         out, keyed, keyless = self.run_search("global", configured=lambda p: False)
-        self.assertEqual(keyed, [])
+        engines = [p for p in search_routes.ROUTES["global"] if p in search_routes.KEYLESS_PROVIDERS]
+        self.assertEqual(engines, ["keenable", "ddg"])
+        self.assertEqual(keyed, engines)
         self.assertEqual(keyless, ["exa"])
         self.assertTrue(out["success"] and out["untrusted_content"])
         self.assertEqual((out["source"], out["cost_mode"], out["region"]), ("exa", "keyless", "global"))
-        self.assertEqual([c.get("error") for c in out["fallback_chain"][:5]], ["KEY_NOT_CONFIGURED"] * 5)
+        phase1 = out["fallback_chain"][:len(search_routes.ROUTES["global"])]
+        self.assertEqual([c.get("error") for c in phase1 if c["provider"] not in engines],
+                         ["KEY_NOT_CONFIGURED"] * (len(phase1) - len(engines)))
+        self.assertEqual([(c["mode"], c.get("error")) for c in phase1 if c["provider"] in engines],
+                         [("keyless", "QUOTA_EXCEEDED")] * len(engines))
         # china keyless: tavily first, exa when tavily is rate limited or raises.
         for first in (m.fail("tavily", "RATE_LIMIT"), TimeoutError()):
             out, _, keyless = self.run_search("china", configured=lambda p: False,
@@ -522,16 +531,21 @@ class SearchWebChainTests(unittest.TestCase):
     def test_disabled_is_respected_even_without_credentials(self):
         import asyncio, tempfile
         from unittest.mock import AsyncMock
-        with tempfile.TemporaryDirectory() as tmp, self.isolated_env(tmp), patch.object(m, "keyless_search", new=AsyncMock(side_effect=keyless_ok)) as anon:
+        # Keyless engines would otherwise reach the real network without keys; keep this test offline.
+        with tempfile.TemporaryDirectory() as tmp, self.isolated_env(tmp), \
+                patch.object(m, "keyed_search", return_value=(None, "RATE_LIMITED")) as engines, \
+                patch.object(m, "keyless_search", new=AsyncMock(side_effect=keyless_ok)) as anon:
             os.environ["LOOKUP_DISABLE_ALL"] = "1"
             out = asyncio.run(m.search_web("synthetic query"))
             self.assertEqual(out["error"], "SERVICE_DISABLED")
             anon.assert_not_called()
+            engines.assert_not_called()  # the global switch also stops keyless engines
             os.environ.pop("LOOKUP_DISABLE_ALL")
             guard = m._web_search_module()._build_guard(None)
             guard.set_persistent_switch("exa", True)
             out = asyncio.run(m.search_web("synthetic query"))
             self.assertEqual(out["source"], "tavily")
+            self.assertEqual([c.args[0] for c in engines.call_args_list], ["keenable", "ddg"])
             guard.switches_path.write_text("invalid")
             self.assertEqual(asyncio.run(m.search_web("query"))["error"], "SEARCH_CONFIG_UNAVAILABLE")
             self.assertEqual(anon.call_count, 1)
@@ -548,9 +562,45 @@ class SearchWebChainTests(unittest.TestCase):
 
     def test_capabilities_declare_free_chain_and_keyless_fallback(self):
         caps = m.get_capabilities()
-        self.assertEqual(caps["web_search_order"]["china"], ["anysearch","yuanbao","doubao","tavily","exa","tavily-keyless","exa-keyless"])
-        self.assertEqual(caps["web_search_order"]["global"], ["exa","tavily","anysearch","yuanbao","doubao","exa-keyless","tavily-keyless"])
+        for region in search_routes.MCP_REGIONS:
+            route = list(search_routes.ROUTES[region])
+            anon = [p + "-keyless" for p in route if p in search_routes.ANONYMOUS_MCP_FALLBACK]
+            self.assertEqual(caps["web_search_order"][region], route + anon)
+        self.assertEqual(caps["web_search_order"]["china"][-2:], ["tavily-keyless", "exa-keyless"])
         self.assertIn("exa-keyless", caps["web_search"])
+
+    def test_tool_description_is_generated_from_routes(self):
+        for region in search_routes.MCP_REGIONS:
+            self.assertIn(search_routes.describe(region), m.search_web.__doc__)
+
+    def test_keyless_engine_runs_without_key_and_unknown_outcome_continues(self):
+        # Without keys, Keenable's unknown outcome costs nothing, so the chain moves on to DuckDuckGo.
+        codes = {"keenable": (None, "OUTCOME_UNKNOWN"), "ddg": ([ROW], "OK")}
+        out, keyed, keyless = self.run_search("global", configured=lambda p: False, keyed=codes.__getitem__)
+        self.assertEqual(keyed, ["keenable", "ddg"])
+        self.assertEqual(keyless, [])
+        self.assertEqual((out["source"], out["cost_mode"]), ("ddg", "keyless"))
+        by = {c["provider"]: c for c in out["fallback_chain"]}
+        self.assertEqual(by["keenable"], {"provider": "keenable", "mode": "keyless", "error": "OUTCOME_UNKNOWN"})
+        # With a Keenable key it is a quota-bearing call again: unknown outcome stops the search.
+        out, keyed, _ = self.run_search("global", configured=lambda p: p == "keenable", keyed=codes.__getitem__)
+        self.assertEqual((keyed, out["error"]), (["keenable"], "OUTCOME_UNKNOWN"))
+
+    def test_disabled_keyless_engine_is_skipped(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        calls = []
+        def fake_keyed(provider, q, n):
+            calls.append(provider)
+            return [ROW], "OK"
+        with patch.object(m, "search_disabled", side_effect=lambda p: p == "keenable"), \
+                patch.object(m, "keyed_configured", return_value=False), \
+                patch.object(m, "keyed_search", side_effect=fake_keyed), \
+                patch.object(m, "keyless_search", new=AsyncMock(side_effect=keyless_ok)):
+            out = asyncio.run(m.search_web("synthetic query", 3, "global"))
+        self.assertEqual(calls, ["ddg"])
+        self.assertEqual(out["source"], "ddg")
+        self.assertIn({"provider": "keenable", "mode": "keyless", "error": "SERVICE_DISABLED"}, out["fallback_chain"])
 
 if __name__=="__main__":
     unittest.main()

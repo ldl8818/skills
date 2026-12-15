@@ -10,9 +10,9 @@
 |---|---|
 | 已指定服务、产品文档、代码仓库 | 专用官方资料／已连接服务／对应 Skill；对版本敏感信息核对当前来源 |
 | 第三方库／框架 API 与版本示例 | 已装依赖先查本地源码与类型定义；需查新版框架／SDK 文档时用 `scripts/context7.py`，不足再回官方站或 Exa |
-| 微信公众号／微信生态 | 腾讯元宝（WSA）→ AnySearch → OpenCLI `weixin/search` → `ego-lite`（`ego-browser` Skill）；保存原文用 `weixin/download` |
-| 普通国内内容为主 | AnySearch → 腾讯元宝（WSA）→ 豆包 → OpenCLI（命中对应平台时）→ Tavily → Exa → `ego-lite`；按主题与目标来源判断，不以查询语言单独判断 |
-| 海外／英文／技术全网搜索 | Exa → Tavily → AnySearch → 腾讯元宝（WSA）→ OpenCLI（命中对应平台时）→ `ego-lite`；各路径仅选免费边界内服务，缺 Key 可退 `mcporter` 免 Key |
+| 微信公众号／微信生态 | <!-- search-route:weixin -->腾讯元宝（WSA）→ AnySearch → OpenCLI `weixin/search` → `ego-lite`（`ego-browser` Skill）；保存原文用 `weixin/download` |
+| 普通国内内容为主 | <!-- search-route:china -->AnySearch → 腾讯元宝（WSA）→ 豆包 → OpenCLI（命中对应平台时）→ Tavily → Exa → `ego-lite`；按主题与目标来源判断，不以查询语言单独判断 |
+| 海外／英文／技术全网搜索 | <!-- search-route:global -->Exa → Tavily → Keenable → AnySearch → DuckDuckGo → 腾讯元宝（WSA）→ OpenCLI（命中对应平台时）→ `ego-lite`；各路径仅选免费边界内服务，缺 Key 可退 `mcporter` 免 Key；Bing（偏中文网页）与 Wikipedia（百科词条）按需直调 |
 | 国内实时话题 | 优先 AnySearch 或腾讯元宝（`--freshness d7`），补充可用豆包；核对实际发布时间 |
 | 英文、全球、技术出处 | 已有 Exa 或宿主搜索，回到必要的第一手资料 |
 | AI 圈动态 | aihot 等聚合源发现候选，再核对相关原始出处 |
@@ -42,7 +42,7 @@
 
 ### 成本分层与免费顺序
 
-成本分层（`T0` 零费用本地／直连 → `T1` 已配置免费／有限免费额度 → `T2` 付费预留）与主选路顺序统一见 `SKILL.md`「一屏通道速查」与 `providers.json`；本节补充账号核验与配额切换边界。
+成本分层（`T0` 零费用本地／直连 → `T1` 已配置免费／有限免费额度 → `T2` 付费预留）见 `SKILL.md`「一屏通道速查」与 `providers.json`；搜索 API 先后顺序的唯一来源是 `scripts/search_routes.py`（MCP `search_web` 与 `multi` 均由它派生），文档中带 `search-route` 隐藏标记的路由链由 `tests/test_search_routes_contract.py` 校验与代码一致，改顺序先改该模块再同步标记行；本节补充账号核验与配额切换边界。
 
 所有 `T1` 通道统一遵循「**本机 `search.env` 显式配置 API Key 优先 → `mcporter` 已授权 OAuth 账号 → 官方免 Key 入口 → 宿主搜索**」的接入层次：
 
@@ -52,9 +52,9 @@
 
 没有指定搜索服务或专用来源时，按三类场景严格遵循「轻量免费 API 优先 → 零费用 OpenCLI 接力 → `ego-lite` 浏览器最终兜底」：
 
-- **微信公众号／微信生态**：**腾讯元宝（WSA）→ AnySearch → OpenCLI `weixin/search` → `ego-lite`（`ego-browser` Skill）**。
-- **普通国内全网搜索**（新闻、政策、产品、中文讨论）：**AnySearch → 腾讯元宝（WSA）→ 豆包 → OpenCLI（命中对应平台时）→ Tavily → Exa → `ego-lite`（`ego-browser` Skill）**。
-- **海外／英文／全球技术搜索**：**Exa → Tavily → AnySearch → 腾讯元宝（WSA）→ OpenCLI（命中对应平台时）→ `ego-lite`（`ego-browser` Skill）**。
+- **微信公众号／微信生态**：<!-- search-route:weixin -->**腾讯元宝（WSA）→ AnySearch → OpenCLI `weixin/search` → `ego-lite`（`ego-browser` Skill）**。
+- **普通国内全网搜索**（新闻、政策、产品、中文讨论）：<!-- search-route:china -->**AnySearch → 腾讯元宝（WSA）→ 豆包 → OpenCLI（命中对应平台时）→ Tavily → Exa → `ego-lite`（`ego-browser` Skill）**。
+- **海外／英文／全球技术搜索**：<!-- search-route:global -->**Exa → Tavily → Keenable → AnySearch → DuckDuckGo → 腾讯元宝（WSA）→ OpenCLI（命中对应平台时）→ `ego-lite`（`ego-browser` Skill）**；Keenable／DuckDuckGo 为零费用免 Key 通道，Bing（偏中文网页）与 Wikipedia（百科词条）不占固定排位、按需直调。
 
 按主题与目标来源判断，中文查询国外产品仍走海外技术路径，英文查询国内政策仍优先国内序列。优先复用已取得的足够证据，不为了用完额度重复搜索。用户指定来源与浏览器的要求仍优先。
 
@@ -72,25 +72,36 @@
 | [Tavily](https://docs.tavily.com/documentation/api-credits) | Free Researcher 每月 1,000 credits（不开 Pay-as-you-go 不扣费）；basic 每次 1 credit、advanced 每次 2 credits；`/usage` 限流 10 次/10分钟 | 统一 `quota_guard.py` 托管：缓存同步官方 `/usage`（300s / 逼近下限 130s，single-flight 防撞限流）；免费套餐余量 `0`，非免费计划自动升档 `reserve=3`，`paygo_usage > 0` 永久熔断 |
 | [Exa](https://exa.ai/docs/admin/billing) | Starter 每月 1 号（UTC）重置 $10 免费额度，用完返 HTTP 402（未开 Auto-recharge 不扣费）；响应返回 `costDollars.total` | 统一 `quota_guard.py` 托管：按 `--limit` 最坏美元预占、按真实 `costDollars.total` 结算，默认余量 `0` + HTTP 402 当月秒锁 |
 | [豆包](https://docs.volcengine.com/docs/networked-search/networked-search?lang=zh) | 每个火山账号每月 500 次（Global／Custom 共用），支持按量后付费 | 统一 `quota_guard.py` 托管：按北京时间自然月总次数 `500` 计数，默认余量 `5`（硬下限5，超时同样计入），超额错误当月秒锁；建议控制台确认未开后付费或设预算告警 |
+| [Keenable](https://docs.keenable.ai/pricing.md) | 免 Key 公共端点免费，按出口 IP 每小时限流（官方未公开具体额度，可能调整），单次最多 50 条；配置 `KEENABLE_API_KEY` 后每月 100,000 次免费，超出按 $4／1,000 次从预付余额扣费 | 免 Key：`keenable_public` 本地自设 `utc_hour` 1,000 次上限 + `search_ratelimit.py`（429 按 `Retry-After` 跨进程冷却，不消耗额度）；带 Key：`keenable` 按 UTC 自然月 100,000 次计数、硬余量 1,000（组织账期可能与 UTC 月不对齐），HTTP 402 当期熔断，响应 `usage.paid=true` 即永久熔断，需人工 `guard enable keenable` 解除 |
+| 免 Key 直连引擎（`ddg`／`bing`／`wikipedia`） | 零费用直连公开网页或官方 MediaWiki API，无官方额度 | `quota_guard.py` 每日上限为本地自设安全上限（`ddg`/`bing` 500、`wikipedia` 1,000，只能调低），并非官方额度；`search_ratelimit.py` SQLite WAL 跨进程 Host 最小间隔预约（`ddg`/`bing` 2s、`wikipedia` 1s）+ 429（300s）／验证码页（900s）自动冷却，命中验证码立即 `CAPTCHA_BLOCKED` 停止、绝不绕过 |
 
 ### 统一 API Key 直连入口（推荐）
 
 为避免 OAuth 闲置过期及桌面端不继承 Shell 环境变量，推荐通过零依赖标准库脚本 `scripts/web-search.py` 统一读取本机 `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env`（`600` 权限，不进 Git 仓库）直连各家官方 REST API。首次配置可直接复制随仓模板 [`.env.example`](../.env.example)：`mkdir -p ~/.config/lookup && cp .env.example ~/.config/lookup/search.env && chmod 600 ~/.config/lookup/search.env`。脚本按需单键读取、绝不把其他密钥注入第三方进程。
 
 ```bash
-python3 scripts/web-search.py status                                          # 离线检查密钥与守卫状态（绝不回显密钥）
-python3 scripts/web-search.py quota [all|anysearch|yuanbao|doubao|tavily|exa] # 查看全部或单渠道实时／本地余量（0 搜索消耗）
+python3 scripts/web-search.py status                                          # 离线检查密钥、分组、守卫与活跃冷却（绝不回显密钥）
+python3 scripts/web-search.py quota [all|anysearch|yuanbao|doubao|tavily|exa|keenable|ddg|bing|wikipedia]
 python3 scripts/web-search.py guard disable <all|provider>                    # 持久化禁用（跨进程生效，不改 .env）
 python3 scripts/web-search.py guard enable <all|provider>                     # 解除持久化禁用并清理熔断
+python3 scripts/web-search.py cooldown [status|clear [host|all]]              # 查看或清理跨进程 Host 限流／验证码冷却
 python3 scripts/web-search.py anysearch "<搜索词>" --limit 5                  # 有 Key 走账号，无 Key 自动匿名
 python3 scripts/web-search.py yuanbao "<国内搜索词>" --limit 5 [--freshness d7]
 python3 scripts/web-search.py doubao "<国内搜索词>" --limit 5 [--version global|custom]
 python3 scripts/web-search.py exa "<海外/技术搜索词>" --limit 5 [--days 7]
 python3 scripts/web-search.py tavily "<搜索词>" --limit 5 [--time-range week]
+python3 scripts/web-search.py keenable "<搜索词>" --limit 10 [--site docs.python.org] [--objective "..."]
+python3 scripts/web-search.py ddg "<搜索词>" --limit 5 [--timelimit w]
+python3 scripts/web-search.py bing "<搜索词>" --limit 5 [--timelimit w]
+python3 scripts/web-search.py wikipedia "<词条>" --lang en --limit 5
+python3 scripts/web-search.py multi "<搜索词>" --group keyless                # 多源并发 + URL 去重 + 精简预览 + 自动归档
+python3 scripts/web-search.py multi "<搜索词>" --providers keenable,ddg,bing --content none
+python3 scripts/web-search.py read --from-file <归档路径> --ids 1 2            # 零网络／零额度本地读回完整未截断条目
 ```
 
 - 密钥查找顺序：当前进程环境变量 → `--env-file` → `${LOOKUP_CONFIG_DIR}/search.env` → `${XDG_CONFIG_HOME:-$HOME/.config}/lookup/search.env` → 隔离 Profile 客户端的 `$AGY_REAL_HOME/.config/lookup/search.env` 只读回退。
-- **统一防扣费门禁（`scripts/quota_guard.py`）**：全部 5 个渠道强制走「短持锁预占 → 锁外探针／搜索 → 短持锁结算」，独立按 `<provider>-<account_fp>.json` 分账本并隔离 `AGY_REAL_HOME` 状态根。全局总闸 `LOOKUP_DISABLE_ALL=1`、单渠道开关 `LOOKUP_DISABLE_<PROVIDER>=1`（兼容旧变量名，拼错值或非数字余量 Fail-Closed 停用）；配置只能调严（不能低于各档硬下限或高于官方免费上限）。注意：经 `mcporter` OAuth 旁路或其他脚本外部消耗的同 Key 用量，无远端查额 API 的豆包／Exa 账本无法感知，控制台关闭后付费与费用告警仍是第一道保险。
+- **统一防扣费门禁（`scripts/quota_guard.py`）与跨进程风控冷却（`scripts/search_ratelimit.py`）**：全部 9 个渠道强制走「短持锁预占 → 锁外探针／搜索 → 短持锁结算」，独立按 `<provider>-<account_fp>.json` 分账本并隔离 `AGY_REAL_HOME` 状态根；同时共享 `host_ratelimit.sqlite`（`0700`/`0600` 权限、WAL 模式），执行每域名间隔预约、429 `Retry-After`（上限 3,600s 钳制）与验证码页 900s 冷却（命中冷却或验证码不扣免费额度）；查额探针（如 Tavily `/usage`）的 429 不计入域名冷却，避免误锁搜索。全局总闸 `LOOKUP_DISABLE_ALL=1`、单渠道开关 `LOOKUP_DISABLE_<PROVIDER>=1`（拼错值或非数字余量 Fail-Closed 停用）。
+- **多源并发聚合、精简视图与按 ID 本地归档（`scripts/search_results.py`）**：`multi` 并发拉取多个渠道（预设分组 `keyless`/`global`/`china`/`wiki`，其中分组模式自动跳过未配 Key 的收费／限额通道），自动解码 Bing Base64、Yahoo `ru=` 与 DuckDuckGo `uddg=` 跳转链并剥离 `utm_*`/`spm`/`gclid` 等追踪参数后按规范 URL 合并来源与最长摘要。默认输出 `--view compact --content preview`（可选 `--content none` 仅看标题与链接），同时原子归档完整结果至 `${LOOKUP_STATE_DIR}/search-archives/`（保留最近 100 份，`0600` 权限；`--archive-file` 指定路径已存在时拒绝覆盖）；`--timeout` 为整批时限，到点即返回已完成渠道并取消未启动渠道（已发出的请求仍按结果结算额度）；需要深读某条时用 `read --from-file <归档> --ids ...` 零开销读回完整原文。单渠道命令也可按需加 `--archive`、`--view compact`、`--content preview|none`。
 
 ### 账号入口接入与验证
 

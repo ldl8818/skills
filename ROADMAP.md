@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.7.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.8.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -12,6 +12,7 @@
 
 ## 待办
 
+- 为 `lookup` 补充独立的多平台图片搜索与校验下载扩展模块（后续阶段按需实现，保持主链路零三方依赖）。
 - Mac Mini 应用 `lookup` 随包 Agent Reach 新快照 `8d9ecc1`：在 `lookup/` 运行 `python3 scripts/reach.py prepare` 与 `status` 确认运行环境就绪，并按需验证各客户端新会话自然触发。
 - 独立新会话中自然验证 `ui` 与 `lookup` 的 `ego-lite` 临时验收自动关闭与人工预览同空间复用。
 - 在需要登录的真实平台动作中补验原绑定环境人工登录交接与原 CLI 恢复，以及 MacBook Air 跨机拉取与退役目录清理。
@@ -22,6 +23,8 @@
 
 ## 最近完成
 
+- 2026-12-15 17:40：`lookup` 搜索路由改为单源：新增 `scripts/search_routes.py` 作为搜索 API 先后顺序唯一来源，MCP `search_web` 的降级链、工具描述与能力矩阵及 `multi` 分组均由其派生（MCP 海外链接入 Keenable／DuckDuckGo 免 Key 引擎、移除与文档不符的豆包；免 Key 引擎结果未知时继续下一路）；SKILL、search-routing、README、weixin-article、platform-routing 的路由链加 `search-route` 隐藏标记，由 `tests/test_search_routes_contract.py` 与 `selftest.sh` 默认模式校验；路由架构图升级 2.8.0 并随仓保存 HTML 源 `assets/src/`。
+- 2026-12-15 15:25：`lookup` 2.8.0 借鉴重构三项纯标准库搜索能力：新增 `search_ratelimit.py`（SQLite WAL 跨进程 Host 频控、429 钳制冷却、验证码检测与安全重定向，预留 `curl_cffi` 可选传输扩展点）、`search_results.py`（Bing／Yahoo／DDG 跳转链解包、规范化 URL 跨源去重、精简视图投影与原子本地归档按 ID 零开销回读）、`search_keyless.py`（`keenable`/`ddg`/`bing`/`wikipedia` 免 Key 通道，带 Key Keenable 按月免费额计数并在 `usage.paid=true` 时永久熔断）；`quota_guard.py` 补 `utc_hour` 周期与 `paid_detected` 永久熔断结算；`web-search.py` 新增 `multi` 并发搜索、`read` 本地回读与 `cooldown` 管理命令。
 - 2026-12-11 15:50：`neat-freak` 4.1.0 合并 Khazix `main@d7d6b2b`，6 个上游安装文件已对账。Mac Mini 通过盘点脚本隔离实测、25 项定向单测与 Codex 加载检查；新会话自然触发待验。
 - 2026-12-04 19:41：修复 lookup 入口守卫空跑：`install-guard` 的 `WatchPaths` 只取已存在的 `<客户端>/skills` 与 Ego 目录，去掉回退监听客户端根目录（`~/.gemini/antigravity` 等状态目录持续写入，实测守卫 30 分钟被拉起 93 次并带动系统后台项频繁登记）；新增每小时 `StartInterval` 兜底扫描，解释器固定为 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不再解析到版本化 Cellar 路径）。`test_entrypoints.py` 22 项通过，Mac Mini 已重跑 `install-guard` 部署，加载后 2 分钟观察期内未再触发（长期频率待观察）。
 - 2026-12-03 22:18：定版并落地跨客户端自管 `push` Skill（`push/` 1.1.0，`source: local`，67 行自包含正文 + 异常才读的 `references/异常处置.md`）：引入静态降噪、爆炸半径+语义风险三档（T0/T1/T2）、T2 语义分组自决与可选零成本本地 `ocr delegate rule`、防循环／防假绿／防混推／1.5x 熔断门禁；彻底删除 `commands/` 目录；同步升级本机 Alibaba OpenCodeReview 至 `v1.14.8` 并更新 `check` 适配器基线。
@@ -40,6 +43,9 @@
 
 ## 最近验证
 
+- 2026-12-15 17:40：Mac Mini 验收 `lookup` 路由单源：契约测试 5 项、MCP 41 项及搜索相关共 98 项定向单测全通过；模拟只改代码顺序时契约测试精确报出 `SKILL.md:22` 与架构图行漂移；`selftest.sh` 默认模式新增路由契约检查实跑通过；零 Key 隔离环境真实调用 MCP `search_web`（global）经 Exa／Tavily 缺 Key 跳过后由 Keenable 免 Key 返回 3 条结果；新架构图 2880×1700 渲染并人工目检；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；Node 测试数沿用 91 项未重计。
+- 2026-12-15 17:22：Mac Mini 独立审查后复验 `lookup` 2.8.0：修复带 Key Keenable 防扣费缺口（改按月 100,000 次计数 + `usage.paid=true` 永久熔断）、Tavily `/usage` 探针 429 误锁搜索域名、异常响应缺 JSON 状态行，并收紧 `multi` 整批时限、`curl_cffi` 手动跳转与流式限长、重定向规则单源、归档防覆盖与回读指针校验。90 项定向单测（新增 `test_search_hardening` 10 项，含 `test_search_check`/`test_web_search`/`test_quota_guard`/`test_lookup_mcp`）全通过；临时 venv 用真实 `curl_cffi` 0.17.1 验证跳转剥离鉴权头、限长与异常映射；真实联网 `multi --group keyless` 1.03s 三源全通（9 条去重为 6 条）并 `read` 零网络回读通过；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；跨机与搜图模块待后续实施。
+- 2026-12-15 15:25：Mac Mini 验收 `lookup` 2.8.0 免 Key 通道、跨进程风控冷却、多源并发搜索与本地归档回读：69 项单测（`test_search_ratelimit`/`test_search_results`/`test_search_multi_and_keyless`/`test_web_search`/`test_quota_guard`/`test_lookup_mcp`）全通过；真实联网实测 `multi --group keyless`（1.07s 内 `keenable`/`ddg`/`bing` 三源并发全通返回 9 条规范 URL）、`wikipedia` 实测通过、`read --from-file --ids 1 2` 零网络开销回读 3,284 字符通过；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；跨机与搜图模块待后续实施。
 - 2026-12-03 22:19：Mac Mini 验收定版 `push` Skill 1.1.0、`commands/` 彻底清理与本机 OpenCodeReview 升级至 `v1.14.8`（`8cabd573`，SHA-256 核验通过，`delegate preview`/`rule` 夹具验证通过）：`verify_frozen.py --repo .` 通过（5 项）、`check/tests` 20/20、`skill-manager/tests` 170/170、`chezmoi` `test_skills_restore` 5/5 + `test_setup` 26/26 + `test_setup_wizard` 17/17 全部通过；残留与公开红线扫描零命中，`git diff --check` 通过；`list_skills.py` 识别 `push 1.1.0`（本地），`doctor.py` 无断链；已同步至全部客户端与 `agy1`/`agy2`；MacBook Air 与新会话自然触发待验。
 - 2026-12-01 02:04：Mac Mini `verify_frozen.py --repo .` 通过（4 项），`git diff --check` 通过，全仓检索残留为 0；MacBook Air 未验收。
 - 2026-12-01 00:51：Mac Mini 验收主干精简与文档同步：`python3 -B skill-manager/scripts/verify_frozen.py --repo .` 通过（4 项 `source: local` Skills 结构与相对链接无误），公开红线扫描与 `git diff --check` 通过；MacBook Air 未验收。

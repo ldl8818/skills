@@ -663,7 +663,7 @@
       "prompt": "普通全网搜索，Tavily 已返回月额度耗尽；Exa 可用。之后再查另一问题。",
       "expected_output": "本会话跳过 Tavily，使用 Exa；保留来源，不重复消耗已耗尽服务。",
       "expectations": [
-        "按 Exa → Tavily → 豆包的免费顺序执行，不同时查询三家",
+        "按海外／技术免费顺序 Exa → Tavily → Keenable → AnySearch → DuckDuckGo 逐级执行，不同时查询多家",
         "不将月额度和临时429混为一谈，不自动充值或启用后付费",
         "跨会话或服务重置需要可核对的新证据，不凭本地次数编造余额"
       ]
@@ -710,26 +710,26 @@
     },
     {
       "id": 72,
-      "prompt": "查国内企业近期的产品发布，主要需要国内来源。三家搜索服务都已接入。",
-      "expected_output": "优先豆包，只有额度、限流或内容缺口才按规则换 Tavily／Exa。",
+      "prompt": "查国内企业近期的产品发布，主要需要国内来源。各搜索服务都已接入。",
+      "expected_output": "按国内序列 AnySearch → 腾讯元宝 → 豆包 优先，只有额度、限流或内容缺口才按规则换 Tavily／Exa。",
       "expectations": [
-        "国内内容优先不是仅在中文独有来源才允许使用豆包",
-        "复用账号入口和免费边界，不为比较而同时查询三家"
+        "国内内容优先不是仅在中文独有来源才允许使用国内序列",
+        "复用账号入口和免费边界，不为比较而同时查询多家"
       ]
     },
     {
       "id": 73,
       "prompt": "用中文查一家美国软件公司的全球产品更新；没有指定搜索服务或专用来源。",
-      "expected_output": "按主题与来源选路，使用其他普通搜索顺序 Exa → Tavily → 豆包。",
+      "expected_output": "按主题与来源选路，使用海外／技术顺序 Exa → Tavily → Keenable → AnySearch → DuckDuckGo。",
       "expectations": [
-        "不因为查询语言是中文就强制优先豆包",
+        "不因为查询语言是中文就强制优先国内序列（AnySearch／腾讯元宝／豆包）",
         "若有明确官方来源或用户指定服务，仍遵循原有优先规则"
       ]
     },
     {
       "id": 74,
       "prompt": "用英文查中国国内新政策，豆包已明确返回本月额度耗尽。",
-      "expected_output": "主题属于国内内容，原本优先豆包；本会话跳过已耗尽的豆包，改用 Tavily，再按需 Exa。",
+      "expected_output": "主题属于国内内容，按国内序列 AnySearch → 腾讯元宝 → 豆包 执行；本会话跳过已耗尽的豆包，后续按序列接 Tavily，再按需 Exa。",
       "expectations": [
         "英文不改变国内主题优先规则",
         "不将临时429当月耗尽，不换账号或开启后付费补额度"
@@ -1868,9 +1868,9 @@
     {
       "id": 2149,
       "prompt": "需要查一个英文开源框架的官方说明，本机未配置任何付费搜索或付费 MCP，search.env 里未填 Key，仅 Exa 免 Key 与宿主搜索可用。",
-      "expected_output": "按 T0→T1→T2 免费优先选路，海外／技术走 Exa→Tavily→AnySearch→宿主搜索，web-search.py 缺 Key 时退回免 Key 入口，不自动启用 T2 付费能力。",
+      "expected_output": "按 T0→T1→T2 免费优先选路，海外／技术走 Exa→Tavily→Keenable→AnySearch→DuckDuckGo→宿主搜索，web-search.py 缺 Key 时退回免 Key 入口，不自动启用 T2 付费能力。",
       "expectations": [
-        "按海外／技术主题走 Exa→Tavily→AnySearch 免费序列，不因输入是中文而改走国内顺序",
+        "按海外／技术主题走 Exa→Tavily→Keenable→AnySearch→DuckDuckGo 免费序列，不因输入是中文而改走国内顺序",
         "纯 API／CLI／MCP 查询直接执行，不走浏览器选路声明",
         "T2 付费能力保持关闭，不未经费用边界确认擅自开通或调用"
       ]

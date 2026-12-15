@@ -1,0 +1,182 @@
+<!doctype html>
+<!--
+  Source of assets/lookup-routing-architecture.png (2880x1700).
+  Search API order inside [data-route] rows is pinned to scripts/search_routes.py by
+  tests/test_search_routes_contract.py; update ROUTES first, then the data-step boxes here.
+  Re-render from the lookup/ directory:
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+      --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,850 \
+      --screenshot=assets/lookup-routing-architecture.png assets/src/lookup-routing-architecture.html
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>lookup 多通道选路与精准防扣费流程</title>
+<style>
+  :root {
+    --bg: #f7f4ee;
+    --ink: #1d1d1f;
+    --muted: #6e6a63;
+    --line: #e3ddd2;
+    --card: #ffffff;
+    --postpaid: #d9542b;
+    --postpaid-bg: #fdf1ec;
+    --free: #2f6fe0;
+    --free-bg: #eef3fd;
+    --keyless: #7a4fd6;
+    --keyless-bg: #f3effc;
+    --cli: #2f9e5b;
+    --cli-bg: #edf8f1;
+    --browser: #55524c;
+    --browser-bg: #f2f0ec;
+    --mono: "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 850px; overflow: hidden; }
+  body {
+    background: radial-gradient(1200px 500px at 85% -10%, #fbeee6 0%, transparent 60%), var(--bg);
+    color: var(--ink);
+    font-family: "PingFang SC", "Hiragino Sans GB", -apple-system, sans-serif;
+    padding: 36px 40px 28px;
+  }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 1.5px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .ver { background: var(--ink); color: #fff; border-radius: 999px; padding: 2px 10px; font-size: 11px; letter-spacing: 0.5px; }
+  h1 { font-size: 36px; font-weight: 700; letter-spacing: -0.5px; margin: 8px 0 4px; }
+  .sub { font-size: 14px; color: var(--muted); }
+  .stats { display: flex; gap: 10px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 11px 16px; white-space: nowrap; }
+  .stat b { display: block; font-family: var(--mono); font-size: 17px; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  .rule { height: 1px; background: var(--line); margin: 20px 0 16px; }
+
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .bar h2 { font-size: 14px; font-weight: 600; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+
+  .row { display: flex; align-items: stretch; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; margin-bottom: 12px; }
+  .label { width: 196px; flex: none; border-left: 3px solid var(--ink); padding-left: 10px; display: flex; flex-direction: column; justify-content: center; }
+  .label b { font-size: 15px; }
+  .label span { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .chain { flex: 1; display: flex; align-items: stretch; gap: 0; min-width: 0; }
+  .arrow { flex: none; width: 16px; display: flex; align-items: center; justify-content: center; color: #b3ab9e; font-size: 13px; }
+  .box { flex: 1; min-width: 0; overflow: hidden; border-radius: 10px; padding: 10px 10px; border: 1px solid; display: flex; flex-direction: column; justify-content: center; }
+  .box .t { font-size: 14px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: 5px; }
+  .box .n { flex: none; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--mono); }
+  .box .d { font-size: 11.5px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag { font-size: 9.5px; font-weight: 600; border-radius: 4px; padding: 0 4px; }
+  .postpaid { background: var(--postpaid-bg); border-color: #f2cbbb; } .postpaid .n { background: var(--postpaid); } .postpaid .tag { color: var(--postpaid); background: #fbe0d5; }
+  .free { background: var(--free-bg); border-color: #cddcf8; } .free .n { background: var(--free); } .free .tag { color: var(--free); background: #dbe6fb; }
+  .keyless { background: var(--keyless-bg); border-color: #ddd1f6; } .keyless .n { background: var(--keyless); } .keyless .tag { color: var(--keyless); background: #e6ddf9; }
+  .cli { background: var(--cli-bg); border-color: #c9e9d5; } .cli .n { background: var(--cli); }
+  .browser { background: var(--browser-bg); border-color: #e0ddd6; } .browser .n { background: var(--browser); }
+  .row.dense .box { padding: 10px 8px; }
+  .row.dense .box .t { font-size: 13.5px; }
+
+  .deep { display: flex; gap: 10px; flex: 1; }
+  .deep .box { flex-direction: row; align-items: center; gap: 10px; background: #fbfaf7; border-color: var(--line); }
+  .deep .box .d { white-space: normal; font-size: 11.5px; line-height: 1.5; margin: 0; }
+  .deep .k { flex: none; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+
+  .panel { background: #1c1b19; color: #f3efe8; border-radius: 16px; padding: 18px 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 16px; }
+  .panel div { border-left: 2px solid; padding-left: 10px; }
+  .panel h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+  .panel h3 em { font-style: normal; font-family: var(--mono); font-size: 9.5px; color: #b9b2a6; border: 1px solid #4a4740; border-radius: 4px; padding: 0 4px; }
+  .panel p { font-size: 12px; line-height: 1.6; color: #d4cdc1; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <div class="eyebrow">LOOKUP ROUTING FLOW <span class="ver">v2.8.0</span></div>
+      <h1>lookup 多通道选路与精准防扣费流程</h1>
+      <div class="sub">免费 API 优先 → 免 Key 引擎补位 → 零费用 OpenCLI 接力 → ego-lite 兜底，统一经 QuotaGuard 按风险控额</div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>9 路统一一门禁</b><span>5 Key + 4 免 Key · 预占结算</span></div>
+      <div class="stat"><b>1 份路由单源</b><span>MCP 与文档自动对齐</span></div>
+      <div class="stat"><b>449 + 91</b><span>Python &amp; Node 离线测试</span></div>
+    </div>
+  </div>
+  <div class="rule"></div>
+
+  <div class="bar">
+    <h2>四类高频场景的逐级降级路线（前一路额度触底、限流或无结果时切下一路）</h2>
+    <div class="legend">
+      <span><i style="background:var(--postpaid)"></i>后付费风险 · 安全垫硬停</span>
+      <span><i style="background:var(--free)"></i>402 硬停免费 API · 用满免费额</span>
+      <span><i style="background:var(--keyless)"></i>免 Key 引擎 · 频控冷却不绕过</span>
+      <span><i style="background:var(--cli)"></i>零费用 OpenCLI</span>
+      <span><i style="background:var(--browser)"></i>ego-lite 最终兜底</span>
+    </div>
+  </div>
+
+  <div class="row" data-route="weixin">
+    <div class="label"><b>微信公众号 / 微信生态</b><span>查文章、找原文直链、跟最新发文</span></div>
+    <div class="chain">
+      <div class="box postpaid" data-step="yuanbao"><div class="t"><span class="n">1</span>腾讯元宝 WSA <span class="tag">剩 ≤3 硬停</span></div><div class="d">原厂微信直搜 · 2,000 次实时查额</div></div>
+      <div class="arrow">→</div>
+      <div class="box free" data-step="anysearch"><div class="t"><span class="n">2</span>AnySearch <span class="tag">用满 2,000</span></div><div class="d">每日 08:00 重置 · 402 当日秒锁</div></div>
+      <div class="arrow">→</div>
+      <div class="box cli" data-step="opencli"><div class="t"><span class="n">3</span>OpenCLI 微信通道</div><div class="d">weixin/search 零费用（保存走 download）</div></div>
+      <div class="arrow">→</div>
+      <div class="box browser" data-step="ego-lite"><div class="t"><span class="n">4</span>ego-lite 浏览器</div><div class="d">ego-browser Skill 最终兜底</div></div>
+    </div>
+  </div>
+
+  <div class="row" data-route="china">
+    <div class="label"><b>普通国内全网搜索</b><span>国内资讯、政策、产品、中文讨论</span></div>
+    <div class="chain">
+      <div class="box free" data-step="anysearch"><div class="t"><span class="n">1</span>AnySearch <span class="tag">余量 0</span></div><div class="d">日 2,000 主力</div></div>
+      <div class="arrow">→</div>
+      <div class="box postpaid" data-step="yuanbao"><div class="t"><span class="n">2</span>腾讯元宝 <span class="tag">≤3 硬停</span></div><div class="d">实时查余量</div></div>
+      <div class="arrow">→</div>
+      <div class="box postpaid" data-step="doubao"><div class="t"><span class="n">3</span>豆包搜索 <span class="tag">≤5 硬停</span></div><div class="d">月总 500 次</div></div>
+      <div class="arrow">→</div>
+      <div class="box cli" data-step="opencli"><div class="t"><span class="n">4</span>OpenCLI</div><div class="d">命中站零费用</div></div>
+      <div class="arrow">→</div>
+      <div class="box free" data-step="tavily exa"><div class="t"><span class="n">5</span>Tavily / Exa</div><div class="d">0 余量用满免费</div></div>
+      <div class="arrow">→</div>
+      <div class="box browser" data-step="ego-lite"><div class="t"><span class="n">6</span>ego-lite</div><div class="d">最终兜底</div></div>
+    </div>
+  </div>
+
+  <div class="row dense" data-route="global">
+    <div class="label"><b>海外 / 英文 / 技术资料</b><span>开源项目、论文、一手英文博客</span></div>
+    <div class="chain">
+      <div class="box free" data-step="exa"><div class="t"><span class="n">1</span>Exa <span class="tag">$10/月</span></div><div class="d">按实费 · 402 秒锁</div></div>
+      <div class="arrow">→</div>
+      <div class="box free" data-step="tavily"><div class="t"><span class="n">2</span>Tavily <span class="tag">1,000/月</span></div><div class="d">同步 /usage</div></div>
+      <div class="arrow">→</div>
+      <div class="box keyless" data-step="keenable"><div class="t"><span class="n">3</span>Keenable</div><div class="d">免 Key · 付费即熔断</div></div>
+      <div class="arrow">→</div>
+      <div class="box free" data-step="anysearch"><div class="t"><span class="n">4</span>AnySearch</div><div class="d">全球高覆盖接力</div></div>
+      <div class="arrow">→</div>
+      <div class="box keyless" data-step="ddg"><div class="t"><span class="n">5</span>DuckDuckGo</div><div class="d">免 Key · 验证码即停</div></div>
+      <div class="arrow">→</div>
+      <div class="box postpaid" data-step="yuanbao"><div class="t"><span class="n">6</span>腾讯元宝</div><div class="d">实时余量补充</div></div>
+      <div class="arrow">→</div>
+      <div class="box cli" data-step="opencli"><div class="t"><span class="n">7</span>OpenCLI</div><div class="d">X / Reddit / YT</div></div>
+      <div class="arrow">→</div>
+      <div class="box browser" data-step="ego-lite"><div class="t"><span class="n">8</span>ego-lite</div><div class="d">最终兜底</div></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="label"><b>站内深度读取与库文档</b><span>小红书 / X / B站 / 抖音 / SDK</span></div>
+    <div class="deep">
+      <div class="box"><div class="k"><span class="n" style="background:var(--cli);width:18px;height:18px;border-radius:50%;color:#fff;font-size:10px;display:inline-flex;align-items:center;justify-content:center">A</span>指定平台站内直连</div><div class="d">直走 OpenCLI / yt-dlp / bili（原生加速与字段裁剪）；改版失效时日常单会话切 ego-lite 兜底 1 次</div></div>
+      <div class="box"><div class="k"><span class="n" style="background:var(--free);width:18px;height:18px;border-radius:50%;color:#fff;font-size:10px;display:inline-flex;align-items:center;justify-content:center">B</span>库文档与静态页</div><div class="d">版本文档直走 Context7，已知静态页走本地提取；动态页与本地 UI 验收走桌面面板或 ego-lite</div></div>
+      <div class="box"><div class="k"><span class="n" style="background:var(--keyless);width:18px;height:18px;border-radius:50%;color:#fff;font-size:10px;display:inline-flex;align-items:center;justify-content:center">C</span>多源并发 multi</div><div class="d">keyless / global / china / wiki 分组并发，规范 URL 去重；Bing、Wikipedia 按需直调</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div style="border-color:#e0a03a"><h3>三档精准防扣费 <em>QUOTA GUARD</em></h3><p>AnySearch / Tavily / Exa 余量 0 用满免费额 + 402 熔断；元宝剩 ≤3、豆包月 500 剩 ≤5 硬停；Keenable 带 Key 按月 10 万次计数，响应标记付费即永久熔断；配置只许调严。</p></div>
+    <div style="border-color:#9b7be8"><h3>免 Key 风控 · 绝不绕过 <em>RATE LIMIT</em></h3><p>Keenable / DuckDuckGo / Bing / Wikipedia 跨进程 SQLite 域名限速；429 按 Retry-After 冷却，验证码页冷却 900s 并立即停止；冷却与验证码不扣额度。</p></div>
+    <div style="border-color:#4fb47a"><h3>精简视图 · 按 ID 回读 <em>ARCHIVE</em></h3><p>multi 默认精简预览、整批时限到点即返回；完整结果原子落本地归档（0600、保留 100 份），read --ids 零网络零额度读回全文。</p></div>
+    <div style="border-color:#5b8def"><h3>路由单源 · 不再漂移 <em>SINGLE SOURCE</em></h3><p>选路顺序只写在 search_routes.py：MCP search_web 与 multi 自动派生，文档与本图的路由链由契约测试逐条比对，改漏即测试失败。</p></div>
+  </div>
+</body>
+</html>
