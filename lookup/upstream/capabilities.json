@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "commit": "8d9ecc1f5521fe7d223cde782aaa4005695e2671",
+  "commit": "3bf3f00078d32d023b3ee150906e7cd006312e8a",
   "channels": {
     "exa_search": {
       "reference": "search",

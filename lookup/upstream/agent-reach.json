@@ -2,20 +2,20 @@
   "schema_version": 1,
   "repository": "https://github.com/Panniantong/Agent-Reach",
   "channel": "main",
-  "commit": "8d9ecc1f5521fe7d223cde782aaa4005695e2671",
-  "version": "1.6.1",
+  "commit": "3bf3f00078d32d023b3ee150906e7cd006312e8a",
+  "version": "1.6.2",
   "archive": "agent-reach.tar.gz",
-  "archive_url": "https://codeload.github.com/Panniantong/Agent-Reach/tar.gz/8d9ecc1f5521fe7d223cde782aaa4005695e2671",
-  "archive_sha256": "fde315ff6c5b44d3c877248db80f6a8a53a388c6e63736e5fcb55b53e0bac988",
+  "archive_url": "https://codeload.github.com/Panniantong/Agent-Reach/tar.gz/3bf3f00078d32d023b3ee150906e7cd006312e8a",
+  "archive_sha256": "e9ada1dcdecb32ec0252a20e685383c3a3041f33d106c9baff4135cd16f16b0e",
   "files": {
     ".github/release-acceptance.json": {
-      "sha256": "9f6ee7335aa81689e33bc3906ef02d38fbc10569fae07b2a8df8e879b4714c1d",
-      "size": 13460,
+      "sha256": "28bf9393e0d2c49c4175ef29bd995a8680f27a9c69d65840776c0a20f062c015",
+      "size": 14071,
       "mode": 436
     },
     ".github/workflows/pytest.yml": {
-      "sha256": "9b5d37de5397c25ffdb180371c53c04cc136089891d6bd9ff46da6b3f4e26fdb",
-      "size": 6539,
+      "sha256": "a8386778b293d9c169ca1181e0b13ebde952f1043c0a85de8b05c6ac7f68d5a1",
+      "size": 6836,
       "mode": 436
     },
     ".github/workflows/release.yml": {
@@ -29,8 +29,8 @@
       "mode": 436
     },
     "CHANGELOG.md": {
-      "sha256": "08eb089c3b903407452ce6cad99757f94c1d65de24f6cd53144c6f66fcc261f6",
-      "size": 23308,
+      "sha256": "258fb16d6dc3b55949c470e5eeae459269137dd215a8c26b5d0c2c85decb381d",
+      "size": 30031,
       "mode": 436
     },
     "CONTRIBUTING.md": {
@@ -54,7 +54,7 @@
       "mode": 436
     },
     "agent_reach/__init__.py": {
-      "sha256": "b69ecdf55ae117277ae48818471f4bb22d60f5af516f508e1e85274cccfd5c1f",
+      "sha256": "8847a33726afa151505defb57c2596ac33156b5fc0cecd72a212f7c2c77cd7c0",
       "size": 127,
       "mode": 436
     },
@@ -434,7 +434,7 @@
       "mode": 436
     },
     "pyproject.toml": {
-      "sha256": "d9cb92ece02661bc24e87a1405924fbb9166abe5516ac1f78f06cef9598fe6b0",
+      "sha256": "c152f75ca0b1049529ddad22d4b0cef23a7ca75937e21b1eda8de66d9e22b1dd",
       "size": 1984,
       "mode": 436
     },
@@ -713,8 +713,8 @@
       "reason": "The new browser-port configuration can stop a running dedicated browser; keep browser lifecycle and configuration under lookup routing."
     }
   ],
-  "previous_commit": "c70ae6da5d39bc90e09ad2ae0575ccc89f31e284",
-  "previous_archive_sha256": "d7516b2c08465f1d63e4244eeeab4dd1cdebb080c70e30db91ec35eda5ca8c79",
+  "previous_commit": "8d9ecc1f5521fe7d223cde782aaa4005695e2671",
+  "previous_archive_sha256": "fde315ff6c5b44d3c877248db80f6a8a53a388c6e63736e5fcb55b53e0bac988",
   "local_adaptation_review": [
     {
       "file": "agent_reach/runtime/manage.py",

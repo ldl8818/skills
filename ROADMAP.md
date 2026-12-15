@@ -13,7 +13,7 @@
 ## 待办
 
 - 为 `lookup` 补充独立的多平台图片搜索与校验下载扩展模块（后续阶段按需实现，保持主链路零三方依赖）。
-- Mac Mini 应用 `lookup` 随包 Agent Reach 新快照 `8d9ecc1`：在 `lookup/` 运行 `python3 scripts/reach.py prepare` 与 `status` 确认运行环境就绪，并按需验证各客户端新会话自然触发。
+- MacBook Air 拉取后应用 `lookup` 随包 Agent Reach 1.6.2 快照 `3bf3f00`：在 `lookup/` 运行 `python3 scripts/reach.py prepare` 与 `status` 确认运行环境就绪，并按需验证各客户端新会话自然触发。
 - 独立新会话中自然验证 `ui` 与 `lookup` 的 `ego-lite` 临时验收自动关闭与人工预览同空间复用。
 - 在需要登录的真实平台动作中补验原绑定环境人工登录交接与原 CLI 恢复，以及 MacBook Air 跨机拉取与退役目录清理。
 
@@ -23,6 +23,7 @@
 
 ## 最近完成
 
+- 2026-12-15 18:05：更新 `lookup` 随包 Agent Reach 至 1.6.2 正式版 `3bf3f00`（较 `8d9ecc1` 仅版本号、CHANGELOG、CI 与发版验收清单 5 个文件变化，126 文件对账、12 项适配锚点未受影响）；`test_total_update` 隔离安装用例改为离线（本地合成上游 + `GIT_ALLOW_PROTOCOL=file`），不再随 Agent Reach 上游前进而失败。
 - 2026-12-15 17:55：发布 `lookup` 2.8.0 独立源码快照：标签 `lookup-v2.8.0`（来源提交 `13ff74e`，`lookup/` 树与源提交字节一致）与 GitHub Release，根 README 下载链接同步；发布前修复 `selftest.sh` 在缺少路由契约测试时误判失败的回归。
 - 2026-12-15 17:40：`lookup` 搜索路由改为单源：新增 `scripts/search_routes.py` 作为搜索 API 先后顺序唯一来源，MCP `search_web` 的降级链、工具描述与能力矩阵及 `multi` 分组均由其派生（MCP 海外链接入 Keenable／DuckDuckGo 免 Key 引擎、移除与文档不符的豆包；免 Key 引擎结果未知时继续下一路）；SKILL、search-routing、README、weixin-article、platform-routing 的路由链加 `search-route` 隐藏标记，由 `tests/test_search_routes_contract.py` 与 `selftest.sh` 默认模式校验；路由架构图升级 2.8.0 并随仓保存 HTML 源 `assets/src/`。
 - 2026-12-15 15:25：`lookup` 2.8.0 借鉴重构三项纯标准库搜索能力：新增 `search_ratelimit.py`（SQLite WAL 跨进程 Host 频控、429 钳制冷却、验证码检测与安全重定向，预留 `curl_cffi` 可选传输扩展点）、`search_results.py`（Bing／Yahoo／DDG 跳转链解包、规范化 URL 跨源去重、精简视图投影与原子本地归档按 ID 零开销回读）、`search_keyless.py`（`keenable`/`ddg`/`bing`/`wikipedia` 免 Key 通道，带 Key Keenable 按月免费额计数并在 `usage.paid=true` 时永久熔断）；`quota_guard.py` 补 `utc_hour` 周期与 `paid_detected` 永久熔断结算；`web-search.py` 新增 `multi` 并发搜索、`read` 本地回读与 `cooldown` 管理命令。
@@ -44,6 +45,7 @@
 
 ## 最近验证
 
+- 2026-12-15 18:05：Mac Mini 验收 Agent Reach 1.6.2：`reach.py verify`、候选包能力门禁（14 渠道／40 动作／15 类 CLI／34 个 Python 符号）通过；干净 HOME 与本机分别 `prepare` 后 `status` 就绪、`run version` 为 1.6.2、`run channels` 14 项、`run doctor` 正常；真实上游检查为 `up_to_date`；Python 454 项（1 项可选依赖跳过）、Node 91 项、`selftest.sh` 38 项通过。平台账号业务未重验。
 - 2026-12-15 17:40：Mac Mini 验收 `lookup` 路由单源：契约测试 5 项、MCP 41 项及搜索相关共 98 项定向单测全通过；模拟只改代码顺序时契约测试精确报出 `SKILL.md:22` 与架构图行漂移；`selftest.sh` 默认模式新增路由契约检查实跑通过；零 Key 隔离环境真实调用 MCP `search_web`（global）经 Exa／Tavily 缺 Key 跳过后由 Keenable 免 Key 返回 3 条结果；新架构图 2880×1700 渲染并人工目检；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；Node 测试数沿用 91 项未重计。
 - 2026-12-15 17:22：Mac Mini 独立审查后复验 `lookup` 2.8.0：修复带 Key Keenable 防扣费缺口（改按月 100,000 次计数 + `usage.paid=true` 永久熔断）、Tavily `/usage` 探针 429 误锁搜索域名、异常响应缺 JSON 状态行，并收紧 `multi` 整批时限、`curl_cffi` 手动跳转与流式限长、重定向规则单源、归档防覆盖与回读指针校验。90 项定向单测（新增 `test_search_hardening` 10 项，含 `test_search_check`/`test_web_search`/`test_quota_guard`/`test_lookup_mcp`）全通过；临时 venv 用真实 `curl_cffi` 0.17.1 验证跳转剥离鉴权头、限长与异常映射；真实联网 `multi --group keyless` 1.03s 三源全通（9 条去重为 6 条）并 `read` 零网络回读通过；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；跨机与搜图模块待后续实施。
 - 2026-12-15 15:25：Mac Mini 验收 `lookup` 2.8.0 免 Key 通道、跨进程风控冷却、多源并发搜索与本地归档回读：69 项单测（`test_search_ratelimit`/`test_search_results`/`test_search_multi_and_keyless`/`test_web_search`/`test_quota_guard`/`test_lookup_mcp`）全通过；真实联网实测 `multi --group keyless`（1.07s 内 `keenable`/`ddg`/`bing` 三源并发全通返回 9 条规范 URL）、`wikipedia` 实测通过、`read --from-file --ids 1 2` 零网络开销回读 3,284 字符通过；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；跨机与搜图模块待后续实施。

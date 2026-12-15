@@ -4,7 +4,7 @@
 
 ## 来源与加载
 
-完整来源为 [Agent Reach 1.6.1 main 固定快照](https://github.com/Panniantong/Agent-Reach/tree/8d9ecc1f5521fe7d223cde782aaa4005695e2671)，commit 为 `8d9ecc1f5521fe7d223cde782aaa4005695e2671`。1.6重写了命令、状态与渠道接口；版本标签不能代替文件与能力核对。
+完整来源为 [Agent Reach 1.6.2 main 固定快照](https://github.com/Panniantong/Agent-Reach/tree/3bf3f00078d32d023b3ee150906e7cd006312e8a)，commit 为 `3bf3f00078d32d023b3ee150906e7cd006312e8a`。1.6重写了命令、状态与渠道接口；版本标签不能代替文件与能力核对。
 
 - 完整仓库126个文件保存在 [源快照](../upstream/agent-reach.tar.gz)，逐文件清单、大小、哈希及运行适配归 [来源回执](../upstream/agent-reach.json)，[MIT 许可](../upstream/LICENSE-agent-reach) 保留。原始中英文 Skill 及所有参考保持原文，处于自动发现目录之外。
 - 当前上游参考为 `capabilities / sessions / maintenance` 三份。按任务读取一份完整原文：`python3 scripts/reach.py reference capabilities`。安装和更新分别使用 `reference install / update`。旧的7类分类名和5个 `setup-*` 读取名保留为新版完整指南的别名，不声称旧文件仍存在。
@@ -37,7 +37,7 @@ lookup 保留原16类任务路线。1.6原生引擎注册14个渠道、40个动�
 
 lookup 已有的公众号、Douyin、其他搜索服务、浏览器操作、本地 UI 验收、历史检索与媒体证据继续使用各自现行参考；不因上游未登记这些渠道而移除。
 
-V2EX 1.6.1的 `read` 只取回复第一页，回复请求失败还会丢弃已取正文。融合运行时保留正文，并在 `items[].raw` 补充 `replies_complete / replies_error`；失败和未取全均不能认定为无回复。需要完整回复时沿公开 replies API 分页，核对总数与范围。原始快照不改写，修正归运行适配。
+V2EX 1.6.2的 `read` 只取回复第一页，回复请求失败还会丢弃已取正文。融合运行时保留正文，并在 `items[].raw` 补充 `replies_complete / replies_error`；失败和未取全均不能认定为无回复。需要完整回复时沿公开 replies API 分页，核对总数与范围。原始快照不改写，修正归运行适配。
 
 ## 配置、诊断与维护
 
