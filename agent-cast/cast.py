@@ -52,7 +52,7 @@ except ImportError:  # POSIX
     msvcrt = None  # type: ignore[assignment]
 
 AgentKind = Literal["codex", "claude", "agy", "zcode", "openclaw", "acp"]
-AccessMode = Literal["read", "write"]
+AccessMode = Literal["read", "write", "full"]
 EffortLevel = Literal["", "none", "low", "medium", "high", "xhigh", "max"]
 
 
@@ -108,6 +108,7 @@ class SceneSpec(TypedDict):
     no: int
     name: str
     when: str
+    access: AccessMode
     write: bool
     exec: bool
     diff: bool
@@ -151,7 +152,7 @@ HOST_SESSION_VARS: tuple[str, ...] = (
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 AUTH_ERROR_RE = re.compile(r"login|sign.?in|登录|authenticat|unauthori[sz]ed|api.?key|not logged in", re.I)
 VALID_KINDS: tuple[str, ...] = ("codex", "claude", "agy", "zcode", "openclaw", "acp")
-VALID_ACCESS: tuple[str, ...] = ("read", "write")
+VALID_ACCESS: tuple[str, ...] = ("read", "write", "full")
 VALID_EFFORTS: tuple[str, ...] = ("", "none", "low", "medium", "high", "xhigh", "max")
 SCENE_META_KEYS: frozenset[str] = frozenset(
     {"no", "name", "say", "gist", "when", "access", "effort", "prefer", "max_rounds", "exec", "diff", "task", "after"}
@@ -445,7 +446,7 @@ def parse_scene_text(name: str, text: str) -> SceneSpec:
         raise Fail(f"场景 {name} 头部含有未定义字段：{'、'.join(sorted(unknown))}", 1)
     access = meta.get("access", "")
     if access not in VALID_ACCESS:
-        raise Fail(f"场景 {name} 的 access 必须是 read 或 write（当前为 {access!r}）", 1)
+        raise Fail(f"场景 {name} 的 access 必须是 read、write 或 full（当前为 {access!r}）", 1)
     effort = meta.get("effort", "")
     if effort not in VALID_EFFORTS:
         raise Fail(f"场景 {name} 的 effort 非法：{effort!r}", 1)
@@ -481,7 +482,8 @@ def parse_scene_text(name: str, text: str) -> SceneSpec:
         "no": no,
         "name": meta.get("name") or name,
         "when": meta.get("when", ""),
-        "write": access == "write",
+        "access": cast_access(access),
+        "write": access in ("write", "full"),
         "exec": exec_raw == "true",
         "diff": diff_raw == "true",
         "max_rounds": max_rounds,
@@ -513,8 +515,21 @@ def scene_of(name: str) -> SceneSpec:
         return parse_scene_text(name, f.read())
 
 
+def cast_access(value: str) -> AccessMode:
+    if value == "full":
+        return "full"
+    if value == "write":
+        return "write"
+    return "read"
+
+
 def access_policy(scene: SceneSpec) -> str:
     """Single source of truth for mechanical boundary instructions derived from typed scene metadata."""
+    if scene["access"] == "full":
+        return (
+            "[运行约束] 已放开沙箱，允许原地修改当前目录及任务明确涉及的跨目录文件、联网与运行必要系统命令；"
+            "除非任务明确要求，否则不提交、不推送、不开合并请求、不发布、不执行破坏性删除，也不再转交给别的助手。"
+        )
     if scene["write"]:
         return "[运行约束] 仅可修改当前项目目录内的文件；不提交、不推送、不开合并请求、不发布，也不再转交给别的助手。"
     if not scene["exec"]:
@@ -948,12 +963,12 @@ def call_codex(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
 ) -> CallResult:
-    sandbox = "workspace-write"  # the same in every scene: what it may do is said in the prompt
+    sandbox = "danger-full-access" if access == "full" else "workspace-write"
     fd, out = tempfile.mkstemp(prefix="cast-answer.")
     os.close(fd)
     try:
@@ -1006,7 +1021,7 @@ def call_claude(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
@@ -1018,9 +1033,9 @@ def call_claude(
         args += ["--effort", effort]
     if resume:
         args += ["--resume", resume]
-    # The same in every scene: what it may do is said in the prompt.
-    # macOS/Linux use Claude Code's built-in sandbox; Windows lacks native Seatbelt/Bubblewrap sandboxing.
-    if os.name == "nt":
+    # `full` lifts the local sandbox for cross-dir, network, or system operations;
+    # `read` and `write` keep Claude Code's built-in sandbox on macOS/Linux (Windows lacks Seatbelt/Bubblewrap).
+    if os.name == "nt" or access == "full":
         args += ["--permission-mode", "bypassPermissions"]
     else:
         box = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True}}
@@ -1051,7 +1066,7 @@ def call_agy(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
@@ -1100,7 +1115,7 @@ def call_zcode(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
@@ -1145,7 +1160,7 @@ def call_openclaw(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
@@ -1186,7 +1201,7 @@ def call_acp(
     effort: str,
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     deadline: float,
@@ -1380,7 +1395,7 @@ def call_acp(
         _terminate_process(proc)
 
 
-Caller = Callable[[MemberConfig, str, str, str, Optional[str], bool, Optional[str], TextIO, float], CallResult]
+Caller = Callable[[MemberConfig, str, str, str, Optional[str], AccessMode, Optional[str], TextIO, float], CallResult]
 CALL: dict[str, Caller] = {"codex": call_codex, "claude": call_claude, "agy": call_agy, "zcode": call_zcode, "openclaw": call_openclaw, "acp": call_acp}
 
 
@@ -1407,7 +1422,7 @@ def call(
     scene: Optional[SceneSpec],
     folder: str,
     prompt: Optional[str],
-    write: bool,
+    access: AccessMode,
     resume: Optional[str],
     log: TextIO,
     once: Optional[dict[str, str]] = None,
@@ -1431,7 +1446,7 @@ def call(
     log_start = log.tell()
     try:
         return CALL[resolved_member["kind"]](
-            resolved_member, model, effort, folder, prompt, write, resume, log, time.time() + limit_min * 60.0
+            resolved_member, model, effort, folder, prompt, access, resume, log, time.time() + limit_min * 60.0
         )
     except subprocess.TimeoutExpired:
         tail = " ".join(_log_tail(log, log_start, 240).split())
@@ -1632,7 +1647,14 @@ def show(args: list[str]) -> None:
                 "能替用户在终端里打开就打开，登录那一步只能用户自己做。"
             )
     for scene in scenes:
-        print(f"- 场景 {scene['id']}「{scene['name']}」：{scene['when']}。{'它能改给它的目录，不提交' if scene['write'] else '只看不改'}。")
+        access_desc = (
+            "放开沙箱，可联网、跨目录、跑系统命令并原地接着改（默认不提交）"
+            if scene["access"] == "full"
+            else "它能改给它的目录，不提交"
+            if scene["write"]
+            else "只看不改"
+        )
+        print(f"- 场景 {scene['id']}「{scene['name']}」：{scene['when']}。{access_desc}。")
         if scene["task"]:
             print(f"  对方看不到你这段对话，任务里要讲清这几样：{'、'.join(scene['task'])}。")
         print(scene_line(config, scene, me))
@@ -1815,7 +1837,7 @@ def test(args: list[str]) -> None:
             say(f"测 {name}（一小轮，在一个空的临时文件夹里），进度日志：{log.name}")
             folder = os.path.realpath(tempfile.mkdtemp(prefix="cast-probe."))
             try:
-                got = call(config, name, None, folder, PROBE, True, None, log, limit_override=probe_limit)
+                got = call(config, name, None, folder, PROBE, "write", None, log, limit_override=probe_limit)
             except Fail as error:
                 got = {"answer": "", "problems": [str(error)]}
             wrote = os.path.exists(os.path.join(folder, "probe.txt"))
@@ -1943,10 +1965,10 @@ def run(args: list[str]) -> None:
             )
 
     head_before, before = snapshot(folder)
-    if scene["write"] and head_before and before and "allow_dirty" not in switched:
+    if scene["access"] == "write" and head_before and before and "allow_dirty" not in switched:
         raise Fail(
             f"派活目录 {folder} 存在未提交改动（{len(before)} 个文件），请先给它一个干净的独立目录（如 git worktree 或干净副本），"
-            "避免改动混在一起；确需在此目录继续请加 --allow-dirty。",
+            "避免改动混在一起；确需在此目录继续请加 --allow-dirty，若需联网／跨目录／原地接着改请用 exec 场景。",
             1,
         )
 
@@ -1957,11 +1979,18 @@ def run(args: list[str]) -> None:
             diff_block, temp_diff_path = collect_diff(folder, task, extra.get("diff"))
         prompt = compose_prompt(scene, folder, task, resume=bool(resume), diff_block=diff_block)
         model, effort, _ = how(config, scene, name, once)
+        access_tag = (
+            "放开沙箱，可联网／跨目录／原地改"
+            if scene["access"] == "full"
+            else "能改这个目录"
+            if scene["write"]
+            else "只看不改"
+        )
         with tempfile.NamedTemporaryFile("w+", prefix=f"cast-{scene['id']}.", suffix=".log", delete=False, encoding="utf-8") as log:
-            say(f"已交给 {name}（{scene['name']}，{'能改这个目录' if scene['write'] else '只看不改'}，模型 {model or '它的默认'}，深度 {effort or '默认'}），进度日志：{log.name}")
+            say(f"已交给 {name}（{scene['name']}，{access_tag}，模型 {model or '它的默认'}，深度 {effort or '默认'}），进度日志：{log.name}")
             started = time.time()
             try:
-                got = call(config, name, scene, folder, prompt, scene["write"], resume or None, log, once)
+                got = call(config, name, scene, folder, prompt, scene["access"], resume or None, log, once)
             except Fail as err:
                 if err.code == 2:
                     note_failure(name, str(err))

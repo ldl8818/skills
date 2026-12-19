@@ -42,7 +42,7 @@ name: 给人看的名字
 say: 平时怎么触发，{who} 会替换成默认成员名，比如“让 {who} 看看这页文案”
 gist: 一句话说明接下来会做什么
 when: 什么时候用这个场景
-access: read          （read 表示只看不改；write 表示允许改给它的目录）
+access: read          （read 表示只看不改；write 表示允许改给它的目录；full 表示放开沙箱，允许联网、跨目录、系统命令与原地脏目录修改）
 exec: false           （可选：写 false 会交代它不要运行项目代码和测试，只靠阅读）
 effort: high          （可选：默认思考深度）
 max_rounds: 2         （可选：包含首轮在内最多几轮）

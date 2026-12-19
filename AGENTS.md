@@ -16,7 +16,7 @@ skills/
 ├── ui/                 # 产品 UI 创建与截图视觉精修（source: local）
 ├── write/              # 中英文文案起草与去 AI 味（source: local）
 ├── neat-freak/         # 项目收尾与文档／运行态对账（自管，按需合并上游）
-├── agent-cast/         # 本机多 Agent 协作（跟随上游）
+├── agent-cast/         # 本机多 Agent 协作（自管，按需合并上游，含放开沙箱 exec 场景）
 ├── lookup/             # 联网检索、主流平台内容与浏览器统一入口
 ├── skill-manager/      # Skill 生命周期管理、冻结校验与退役清理脚本
 ├── video-downloader/   # 视频下载与多模态逐字稿预处理（跟随上游）

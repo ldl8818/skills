@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.8.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast`），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.8.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -22,6 +22,8 @@
 - 无
 
 ## 最近完成
+
+- 2026-12-19 17:55：`agent-cast` 0.2.0 转为自管（`source: local`，按需合并 Khazix 上游，保留 `d7d6b2b` 来源与 MIT 许可）：`cast.py` 权限模型由 2 档扩为 `read` / `write` / `full` 三档，新增 `scenes/exec.md`「直接执行」场景，支持 Codex `sandbox_mode="danger-full-access"`、Claude Code `bypassPermissions` 与原地脏目录修改，同时保留不乱提交、`AGENT_CAST_ACTIVE=1` 防套娃／EasyInput 静默与续聊。
 
 - 2026-12-15 18:05：更新 `lookup` 随包 Agent Reach 至 1.6.2 正式版 `3bf3f00`（较 `8d9ecc1` 仅版本号、CHANGELOG、CI 与发版验收清单 5 个文件变化，126 文件对账、12 项适配锚点未受影响）；`test_total_update` 隔离安装用例改为离线（本地合成上游 + `GIT_ALLOW_PROTOCOL=file`），不再随 Agent Reach 上游前进而失败。
 - 2026-12-15 17:55：发布 `lookup` 2.8.0 独立源码快照：标签 `lookup-v2.8.0`（来源提交 `13ff74e`，`lookup/` 树与源提交字节一致）与 GitHub Release，根 README 下载链接同步；发布前修复 `selftest.sh` 在缺少路由契约测试时误判失败的回归。
@@ -44,6 +46,8 @@
 - 2026-10-24 18:53：发布 11 个独立 Skill 无父快照版本标签（含 `lookup-v2.4.0`）。
 
 ## 最近验证
+
+- 2026-12-19 18:01：Mac Mini 验收 `agent-cast` 0.2.0：新增 `agent-cast/tests/test_access_modes.py` 6 项离线单测与 `skill-manager/tests` 170 项单测全通过；`verify_frozen.py --repo .`、`git diff --check`、公开红线扫描与 `list_skills.py` 自管识别通过；`agy_profile.py sync` 同步 `agy1`/`agy2` 完成；Codex 真机 `exec` 实测确认 `sandbox: danger-full-access`、脏目录原地改写、跨目录写入与 `AGENT_CAST_ACTIVE=1` 通过；Claude Code CLI 正常接受 `--permission-mode bypassPermissions` 但因账号 5 小时限额未完成实盘写入验证。
 
 - 2026-12-15 18:05：Mac Mini 验收 Agent Reach 1.6.2：`reach.py verify`、候选包能力门禁（14 渠道／40 动作／15 类 CLI／34 个 Python 符号）通过；干净 HOME 与本机分别 `prepare` 后 `status` 就绪、`run version` 为 1.6.2、`run channels` 14 项、`run doctor` 正常；真实上游检查为 `up_to_date`；Python 454 项（1 项可选依赖跳过）、Node 91 项、`selftest.sh` 38 项通过。平台账号业务未重验。
 - 2026-12-15 17:40：Mac Mini 验收 `lookup` 路由单源：契约测试 5 项、MCP 41 项及搜索相关共 98 项定向单测全通过；模拟只改代码顺序时契约测试精确报出 `SKILL.md:22` 与架构图行漂移；`selftest.sh` 默认模式新增路由契约检查实跑通过；零 Key 隔离环境真实调用 MCP `search_web`（global）经 Exa／Tavily 缺 Key 跳过后由 Keenable 免 Key 返回 3 条结果；新架构图 2880×1700 渲染并人工目检；`verify_frozen.py --repo .`、公开红线扫描与 `git diff --check` 通过；Node 测试数沿用 91 项未重计。
