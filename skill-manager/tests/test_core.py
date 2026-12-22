@@ -464,5 +464,83 @@ class UpdateChannelTests(unittest.TestCase):
                           Path(dst, "SKILL.md.disabled").read_text(encoding="utf-8"))
 
 
+class LocalOwnershipAndUpstreamRefTests(unittest.TestCase):
+    def test_source_priority_respects_frozen_and_explicit_local_over_github_url(self):
+        url = "https://github.com/example/skills"
+        self.assertEqual(
+            core._source_of({"update_policy": "frozen", "source": "local", "github_url": url}),
+            "frozen")
+        self.assertEqual(
+            core._source_of({"source": "local", "github_url": url}),
+            "local")
+        self.assertEqual(
+            core._source_of({"github_url": url}),
+            "github")
+        self.assertEqual(core._source_of({}), "unknown")
+
+    def test_apply_lock_does_not_override_explicit_local_or_frozen(self):
+        lock = {
+            "demo": {
+                "sourceUrl": "https://github.com/example/old-upstream.git",
+                "skillPath": "demo/SKILL.md",
+            }
+        }
+        local_meta = {"source": "local", "version": "0.2.0"}
+        self.assertEqual(core._apply_lock("demo", local_meta, lock), local_meta)
+
+        frozen_meta = {"update_policy": "frozen", "version": "1.0.0"}
+        self.assertEqual(core._apply_lock("demo", frozen_meta, lock), frozen_meta)
+
+        unregistered = core._apply_lock("demo", {"name": "demo"}, lock)
+        self.assertEqual(unregistered["github_url"], "https://github.com/example/old-upstream")
+        self.assertEqual(unregistered["github_path"], "demo")
+
+    def test_origin_displays_reference_repo_for_local_skills(self):
+        self.assertEqual(core._origin_of("local", ""), "本地")
+        self.assertEqual(
+            core._origin_of("local", "https://github.com/example/skills"),
+            "本地 (example/skills)")
+        self.assertEqual(
+            core._origin_of("github", "https://github.com/example/skills"),
+            "example/skills")
+
+    def test_local_skill_with_upstream_ref_is_skipped_by_scan_and_update(self):
+        import scan_and_check
+
+        with tempfile.TemporaryDirectory() as root:
+            skill_dir = Path(root) / "demo"
+            skill_dir.mkdir()
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\nmetadata:\n"
+                "  version: \"0.2.0\"\n  source: local\n"
+                "  github_url: https://github.com/example/skills\n"
+                f"  github_hash: {'a' * 40}\n  github_path: demo\n---\n# Body\n",
+                encoding="utf-8")
+
+            lock = {"demo": {"sourceUrl": "https://github.com/example/other", "skillPath": "demo/SKILL.md"}}
+            with mock.patch.object(core, "global_skill_roots", return_value=[("共享", root)]):
+                skills = core.collect_global_direct({}, {}, [], lock)
+
+            self.assertEqual(len(skills), 1)
+            self.assertEqual(skills[0].source, "local")
+            self.assertEqual(skills[0].origin, "本地 (example/skills)")
+            self.assertEqual(skills[0].github_url, "https://github.com/example/skills")
+
+            with mock.patch.object(core, "collect_all", return_value=skills), \
+                    mock.patch.object(core, "read_json", return_value={}):
+                targets = scan_and_check.build_targets()
+            self.assertEqual(targets, [])
+
+            buf = io.StringIO()
+            with mock.patch.object(core, "resolve_direct_path", return_value=(str(skill_dir), None)), \
+                    mock.patch.object(update_skill, "resolve_update_target",
+                                      side_effect=AssertionError("must not query remote")), \
+                    mock.patch("sys.stdout", buf):
+                ok = update_skill.update_direct_skill("demo")
+            self.assertFalse(ok)
+            self.assertIn("source: local", buf.getvalue())
+            self.assertIn("https://github.com/example/skills", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

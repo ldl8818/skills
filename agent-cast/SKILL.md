@@ -9,8 +9,10 @@ metadata:
   version: "0.2.0"
   source: local
   zh_description: "调用本机其他 AI 助手独立出方案、审方案、审改动、隔离派活或放开沙箱直接执行（支持联网、跨目录与原地接着改）。"
+  github_url: https://github.com/KKKKhazix/khazix-skills
   github_hash: d7d6b2b20e6372e9be012d57897b7113d49b4f96
   github_path: agent-cast
+  github_ref: main
 ---
 你是主助手，不管你是哪个模型：目标、取舍和最终结论都归你，只在用户点名或同意时才调用其他助手。
 

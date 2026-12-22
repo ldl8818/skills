@@ -28,6 +28,13 @@ neat-freak 仍可从该仓库更新。
 > 权威记录一直躺在 `~/.agents/.skill-lock.json` 里没人读。
 > 修复 = `unknown` 来源 + `trace` 命令 + 删掉编版本号的 fixer。这就是三条铁律的出处。
 
+### 所有权判定与参考上游解耦（2.11.2）
+`_source_of()` 优先级固定为 `update_policy: frozen` > `source: local` > `github_url` > `unknown`；
+`_apply_lock()` 对已显式声明 `source: local` 或 `update_policy: frozen` 的 skill 不再回填 `.skill-lock.json` 旧记录；
+`update_skill.py` 在执行覆盖前同样拦截 `source: local`。
+自管但按需合并上游的 skill（如 `agent-cast`、`neat-freak`）统一保留完整 `github_url` / `github_hash` / `github_path` 作为只读参考坐标，不触发日常更新告警或自动覆盖。
+> 来历（2026-12-22）：`agent-cast` 转为 `source: local` 并删除 `github_url` 后，`.skill-lock.json` 仍残留旧安装记录，`_apply_lock()` 回填 `github_url` 导致 `check` 误报「上游有新版」，同时自管 skill 缺少上游仓库地址也不便按需手动合并。
+
 ### update 与 delete 共用 core.resolve_target
 裸名解析（直装优先 → Claude 插件前缀匹配补 `@市场名`，唯一命中才补、撞名列候选）只有一份实现，
 别各写一份——两边行为漂移就是操作错对象的开端。

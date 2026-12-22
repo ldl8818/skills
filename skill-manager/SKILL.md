@@ -5,7 +5,7 @@ when_to_use: "列出已安装 Skill、查 Skill 来源、检查 Skill 更新、�
 dispatch_intent: "已安装 Skills 的盘点、溯源、完整上游合并更新、启停、删除、定版与自检；已接入工具更新按所属维护器委派，验收定制、配置及发现入口；Skill 内容编写交给 skill-creator。"
 license: MIT
 metadata:
-  version: "2.11.1"
+  version: "2.11.2"
   zh_description: 管理 skill 全生命周期：列出、溯源、查更新、启停、定版本、自检
   update_policy: frozen
 ---
@@ -114,14 +114,15 @@ Codex 插件由 `list` 和 `doctor` 只读盘点；其启停、更新、删除�
 
 | 来源 | 判定依据 | 版本列显示 |
 |------|---------|-----------|
-| github | 有 `github_url`（或 lock 有记录） | 上游版本号；上游没给就「日期 · 短哈希」 |
-| local | **显式声明** `source: local` | 人工 semver |
-| frozen | `update_policy: frozen` | 人工 semver + 🔒 |
+| frozen | `update_policy: frozen`（最高优先级） | 人工 semver + 🔒 |
+| local | **显式声明** `source: local`（优先于 `github_url` 与 lock；可保留完整 `github_*` 作为按需合并上游的参考坐标） | 人工 semver |
+| github | 未声明 `frozen` / `local`，有 `github_url`（或 lock 有记录） | 上游版本号；上游没给就「日期 · 短哈希」 |
 | plugin | 在 `installed_plugins.json` 里 | 上游 plugin.json 的版本 |
 | unknown | 以上都不是 | `来源未登记`；按任务需要执行 `trace`，别猜 |
 
-- 来源列直接写仓库名（如 `tw93/Waza`），不写「GitHub」。
-- GitHub 来源**不套 semver**（身份是上游 commit）；要脱离上游自己管，先标 `frozen`。
+- 来源列直接写仓库名（如 `tw93/Waza`），不写「GitHub」；带参考上游的 `local` 项显示为 `本地 (owner/repo)`。
+- GitHub 来源**不套 semver**（身份是上游 commit）；要脱离上游自己管，标 `source: local`（自管，日常不查更新、不走冻结壳）或 `update_policy: frozen`（冻结，保留上游完整性校验）。
+- 显式声明 `source: local` 或 `update_policy: frozen` 后，不再被 `~/.agents/.skill-lock.json` 的旧安装记录覆盖判定，也不被 `update` 自动覆盖。
 - unknown 表示证据不足：`doctor` 报出它，是否执行 `trace` 由本次任务范围决定，不因列表出现 unknown 自动扩大工作。
 - **版本号末尾 `*` = 内容改过、版本号没跟上**（`fingerprints.json` 自动监督，别手改），
   `bump` 平账；会自我改写的 skill 标 `self_mutating: true` 豁免。

@@ -511,6 +511,12 @@ def _update_direct_skill(skill_name, skill_dir, ref_arg, self_only, upstream_onl
               f"必须通过 audit_upstream.py 的源快照覆盖验收，不能以升版或测试通过代替。")
         return False
 
+    if meta.get("source") == "local":
+        upstream_hint = (f"（参考上游 {meta['github_url']}，可按需在隔离目录手动合并）"
+                         if meta.get("github_url") else "")
+        print(f"🏠 {skill_name} 已声明 source: local（本地自管），按策略不自动覆盖更新{upstream_hint}。")
+        return False
+
     github_url = meta.get("github_url")
     if not github_url:
         print(f"❌ {skill_name} 没有 github_url，无法更新（可在 frontmatter 登记来源后重试）")

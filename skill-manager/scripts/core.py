@@ -999,6 +999,8 @@ def _origin_of(source, github_url, marketplace=""):
     if source == "unknown":
         return "未登记 ❓"
     slug = repo_slug(github_url)
+    if source == "local":
+        return f"本地 ({slug})" if slug else "本地"
     if slug:
         return slug
     return "本地"
@@ -1029,24 +1031,32 @@ def _source_of(meta):
     version 1.0.0 —— 而它们其实是 tw93/Waza v3.31.2 装的。凭空捏造出一个
     看起来权威的版本号，比老实说「不知道」有害得多。
     不知道就是 unknown，交给 doctor 报警、让人去登记。
+
+    显式声明 source: local 表示本地自管，优先级高于 github_url：允许自管
+    skill 保留完整 github_url/github_hash/github_path 作为按需合并上游的
+    参考坐标，而不被当作自动跟上游项。
     """
     if meta.get("update_policy") == "frozen":
         return "frozen"
+    if meta.get("source") == "local":  # 必须显式声明，优先于 github_url 与 lock
+        return "local"
     if meta.get("github_url"):
         return "github"
-    if meta.get("source") == "local":  # 必须显式声明，不靠推断
-        return "local"
     return "unknown"
 
 
 def _apply_lock(name, meta, lock):
-    """frontmatter 没登记来源时，用安装器的 lock 记录补上。
+    """frontmatter 未声明来源时，用安装器的 lock 记录补上。
 
     lock 是安装器写的，比 frontmatter 更权威也更不容易丢（上游更新会重写
-    SKILL.md，把我们加的字段冲掉，但 lock 会被同步更新）。
+    SKILL.md，把我们加的字段冲掉，但 lock 会被同步更新）。但已显式声明
+    source: local 或 update_policy: frozen 的 skill 不再回填旧安装记录，
+    避免已转自管的 skill 被历史 lock 重新覆盖为 github 跟踪项。
     """
     rec = lock.get(name)
-    if not rec or meta.get("github_url"):
+    if (not rec or meta.get("github_url")
+            or meta.get("source") == "local"
+            or meta.get("update_policy") == "frozen"):
         return meta
     url = (rec.get("sourceUrl") or "").removesuffix(".git")
     if not url:

@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.8.0、`skill-manager` 2.11.1、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.8.0、`skill-manager` 2.11.2、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -22,6 +22,8 @@
 - 无
 
 ## 最近完成
+
+- 2026-12-22 14:12：`skill-manager` 2.11.2 解耦所有权判定与上游参考坐标：`_source_of()` 固定优先级为 `update_policy: frozen` > `source: local` > `github_url` > `unknown`，`_apply_lock()` 不再以 `.skill-lock.json` 旧记录覆盖显式 `local`/`frozen`，`update_skill.py` 拦截 `source: local` 自动覆盖；统一为 `agent-cast` 与 `neat-freak` 补齐 `github_url` 和 `github_ref: main` 作为按需合并上游的参考坐标，消除 `check` 误报。
 
 - 2026-12-19 17:55：`agent-cast` 0.2.0 转为自管（`source: local`，按需合并 Khazix 上游，保留 `d7d6b2b` 来源与 MIT 许可）：`cast.py` 权限模型由 2 档扩为 `read` / `write` / `full` 三档，新增 `scenes/exec.md`「直接执行」场景，支持 Codex `sandbox_mode="danger-full-access"`、Claude Code `bypassPermissions` 与原地脏目录修改，同时保留不乱提交、`AGENT_CAST_ACTIVE=1` 防套娃／EasyInput 静默与续聊。
 
@@ -43,9 +45,10 @@
 - 2026-10-30 14:50：`lookup` 2.6.0 新增小红书笔记原生 ego Page 执行与字段裁剪（复用 OpenCLI 注册表与错误校验）。
 - 2026-10-25 19:44：`lookup` 2.4.5 确立桌面客户端内置浏览器面板选路规范与无类型门槛身份核实。
 - 2026-10-25 03:03：完成 `skill-manager` 统一委派更新与飞书资源目录保护重构。
-- 2026-10-24 18:53：发布 11 个独立 Skill 无父快照版本标签（含 `lookup-v2.4.0`）。
 
 ## 最近验证
+
+- 2026-12-22 14:12：Mac Mini 验收 `skill-manager` 2.11.2 与自管 Skill 上游参考字段统一：`skill-manager/tests` 174 项全通过（含新增 4 项来源优先级、lock 隔离与更新保护测试，去 `SKILL_MANAGER_HOME` 环境覆盖复跑）、`verify_frozen.py --repo .`（5 项）、`git diff --check` 与公开红线扫描全通过；本机实测 `list_skills.py` 显示 `agent-cast`／`neat-freak` 为 `本地 (KKKKhazix/khazix-skills)`、`scan_and_check.py --include-frozen` 消除误报、`update_skill.py agent-cast` 安全拦截并提示参考上游。
 
 - 2026-12-19 18:01：Mac Mini 验收 `agent-cast` 0.2.0：新增 `agent-cast/tests/test_access_modes.py` 6 项离线单测与 `skill-manager/tests` 170 项单测全通过；`verify_frozen.py --repo .`、`git diff --check`、公开红线扫描与 `list_skills.py` 自管识别通过；`agy_profile.py sync` 同步 `agy1`/`agy2` 完成；Codex 真机 `exec` 实测确认 `sandbox: danger-full-access`、脏目录原地改写、跨目录写入与 `AGENT_CAST_ACTIVE=1` 通过；Claude Code CLI 正常接受 `--permission-mode bypassPermissions` 但因账号 5 小时限额未完成实盘写入验证。
 
