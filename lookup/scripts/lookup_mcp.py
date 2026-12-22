@@ -25,6 +25,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import fetch_local
+import douyin_share
 import search_routes
 
 ROOT = Path(__file__).resolve().parent
@@ -40,7 +41,7 @@ SEARCH = {"x": "twitter", "xiaohongshu": "xiaohongshu", "weixin": "weixin",
 ACTIONS = {(site, "search") for site in SEARCH.values()} | {
     ("xiaohongshu", "note"), ("xiaohongshu", "comments"), ("twitter", "tweets"),
     ("youtube", "transcript"), ("bilibili", "subtitle"),
-    ("douyin", "detail"), ("douyin", "user-videos")}
+    ("douyin", "detail"), ("douyin", "user-videos"), ("douyin", "lookup-read")}
 BLOCKS = ("AUTH_REQUIRED", "SECURITY_BLOCK", "BROWSER_CONNECT", "OUTCOME_UNKNOWN",
           "RATE_LIMITED", "RATE_LIMIT")
 FIELDS = frozenset("""id rank index title author username channel channel_id text content desc
@@ -225,6 +226,17 @@ def opencli(site: str, action: str, args: list[str], *, limit: int | None = None
         if rc or not isinstance(p,dict) or p.get("ok") is not True:
             if x_read:
                 return fail(source,_x.error_code(p,err,"UPSTREAM_ERROR"))
+            if site == "douyin":
+                code = _x.error_code(p, err, classify(p, err))
+                detail_error = p.get("error") if isinstance(p, dict) else None
+                if isinstance(detail_error, dict) and code == "UPSTREAM_ERROR":
+                    message = detail_error.get("message")
+                    if message in ("UNEXPECTED_ORIGIN", "ARTICLE_ID_MISMATCH", "ARTICLE_BODY_UNAVAILABLE",
+                                   "SEARCH_INCOMPLETE", "DETAIL_UNAVAILABLE", "OUTPUT_TOO_LARGE"):
+                        code = message
+                    elif detail_error.get("code") in ("commander.unknownCommand", "COMMAND_NOT_FOUND"):
+                        code = "DOUYIN_ADAPTER_MISSING"
+                return fail(source, code)
             return fail(source,classify(p,err))
         data = p.get("data")
         if not isinstance(data,(list,dict)):
@@ -253,6 +265,16 @@ def opencli(site: str, action: str, args: list[str], *, limit: int | None = None
                         if type(row.get(k)) is int and row[k]==0:
                             row[k]=None
         clean=sanitize(data)
+        if (site, action) == ("douyin", "lookup-read") and isinstance(data, list):
+            # A detail response carries one lossless Markdown field. No list/metadata
+            # endpoint may opt arbitrary response fields out of the generic text cap.
+            if len(data) == 1 and isinstance(data[0], dict) and data[0].get("status") in ("article", "article_dom", "preview"):
+                body = data[0].get("text")
+                if isinstance(body, str) and len(body) > 200_000:
+                    return fail(source, "OUTPUT_TOO_LARGE")
+                if not isinstance(body, str) or not clean or not isinstance(clean[0], dict):
+                    return fail(source, "ARTICLE_BODY_UNAVAILABLE")
+                clean[0]["text"] = body
         if not clean or (isinstance(clean,list) and not any(clean)):
             return fail(source,"NO_VERIFIABLE_CONTENT")
         if isinstance(clean,list): extra["returned_rows"]=len(clean)
@@ -331,10 +353,19 @@ class PinnedHTTPS(http.client.HTTPSConnection):
 def _is_weixin_article_url(p) -> bool:
     return p.hostname == "mp.weixin.qq.com" and (p.path == "/s" or bool(re.fullmatch(r"/s/[A-Za-z0-9_-]+", p.path)))
 
-def fetch_public(url: str, *, allow_signed_hosts: frozenset[str] = frozenset()) -> tuple[fetch_local.FetchedPage,str]:
+def fetch_public(url: str, *, allow_signed_hosts: frozenset[str] = frozenset(),
+                 douyin_redirect: bool = False) -> tuple[fetch_local.FetchedPage,str]:
     deadline=time.monotonic()+25
     for _ in range(5):
         p=parse_url(url)
+        if douyin_redirect:
+            # Validate every hop before DNS. Never send final URL parameters or
+            # open an arbitrary redirect in the user's authenticated browser.
+            dest = douyin_share.link(url)
+            if dest.kind != "short":
+                return fetch_local.FetchedPage("", "text/plain", url), url
+            url = dest.target
+            p = parse_url(url)
         allow_wx_params = "mp.weixin.qq.com" in allow_signed_hosts and _is_weixin_article_url(p)
         for k, _ in parse_qsl(p.query, max_num_fields=50):
             kl = k.lower()
@@ -362,6 +393,8 @@ def fetch_public(url: str, *, allow_signed_hosts: frozenset[str] = frozenset()) 
                 raise ValueError("AUTH_REQUIRED" if res.status==401 else "SECURITY_BLOCK" if res.status==403 else "RATE_LIMIT")
             if res.status!=200:
                 raise ValueError("HTTP_ERROR")
+            if douyin_redirect:
+                raise ValueError("DOUYIN_REDIRECT_UNRESOLVED")
             media=res.headers.get_content_type()
             if media not in fetch_local.HTML_TYPES | fetch_local.TEXT_TYPES:
                 raise ValueError("UNSUPPORTED_CONTENT_TYPE")
@@ -523,8 +556,99 @@ def _dispatch_url(platform: str, target: str) -> dict[str, Any]:
     if platform == "douyin": return opencli("douyin", "detail", [target])
     return read_public(target, weixin=platform == "weixin")
 
-def read_url(url: str) -> dict[str,Any]:
-    """Read a public HTTPS URL, using platform-specific routes for X, Xiaohongshu, WeChat, YouTube, Bilibili and Douyin. Video routes return subtitles/metadata, not visual analysis."""
+def _douyin_read(share: douyin_share.Share, *, discover: bool = False) -> dict[str, Any]:
+    """Never use a title hit as proof of a code-to-item mapping."""
+    source = "lookup/douyin"
+    kind = share.kind
+    dest = share
+    if kind == "code":
+        unresolved = {**fail(source, "DOUYIN_SHARE_UNRESOLVED"), "input_kind": "code",
+                      "title": share.title, "untrusted_content": True, "identity_verified": False,
+                      "next": "Open in Douyin and supply the resulting work URL or use an authorized resolver"}
+        if discover and share.title:
+            search = opencli("douyin", "lookup-read", ["title:" + share.title])
+            if not search["success"]:
+                if search.get("error") == "AUTH_REQUIRED":
+                    unresolved["next"] = "Sign in at www.douyin.com in the bound Ego Lite profile and retry the same search"
+                return {**unresolved, **search}
+            rows = search["data"]
+            if not isinstance(rows, list):
+                return {**unresolved, "error": "INVALID_RESPONSE"}
+            unresolved["candidates"] = douyin_share.matches(share.title, rows)
+        return unresolved
+    if kind == "short":
+        try:
+            _, final = fetch_public(share.target, douyin_redirect=True)
+            dest = douyin_share.link(final)
+            if dest.kind != "link":
+                return fail(source, "DOUYIN_REDIRECT_UNRESOLVED")
+        except (TimeoutError, socket.timeout):
+            return fail(source, "OUTCOME_UNKNOWN")
+        except (ValueError, OSError, http.client.HTTPException) as exc:
+            code = str(exc) if isinstance(exc, ValueError) else ""
+            return fail(source, code if ERROR_CODE.fullmatch(code) else "DOUYIN_REDIRECT_FAILED")
+    ident = dest.target
+    if not douyin_share.ITEM.fullmatch(ident):
+        return fail(source, "INVALID_DOUYIN_URL")
+    article = dest.article or share.article
+    detail = opencli("douyin", "lookup-read", ["article:" + ident if article else ident])
+    if not detail["success"]:
+        if (detail.get("error") == "DOUYIN_ADAPTER_MISSING" and not share.article
+                and not share.code and "/video/" in dest.canonical):
+            return opencli("douyin", "detail", [ident])
+        return detail
+    rows = detail["data"]
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return fail(source, "DETAIL_UNAVAILABLE")
+    row = rows[0]
+    if row.get("aweme_id") != ident:
+        return fail(source, "ARTICLE_ID_MISMATCH")
+    if row.get("status") not in ("preview", "article", "article_dom"):
+        if share.article or dest.article:
+            return fail(source, "ARTICLE_BODY_UNAVAILABLE")
+        return detail
+    title, body = row.get("title"), row.get("text")
+    if not isinstance(title, str):
+        title = ""
+    if share.title and douyin_share.norm(title) != douyin_share.norm(share.title):
+        return fail(source, "ARTICLE_TITLE_MISMATCH")
+    if not isinstance(body, str) or not body.strip():
+        return fail(source, "ARTICLE_BODY_UNAVAILABLE")
+    if row["status"] == "preview" or len(body.strip()) == 499:
+        return fail(source, "ARTICLE_PREVIEW_ONLY")
+    author = row.get("author")
+    # An extra URL proves which link was read, never that a pasted code maps to it.
+    missing = ["code_binding_unverified"] if share.code else []
+    if not title.strip():
+        missing.append("title")
+    if not isinstance(author, str) or not author.strip():
+        missing.append("author")
+    if not row.get("created"):
+        missing.append("created")
+    if row.get("has_media") is True:
+        missing.append("article_media_omitted")
+    if body.rstrip().endswith(("展开全文", "阅读全文", "展开剩余内容")):
+        return fail(source, "ARTICLE_PREVIEW_ONLY")
+    data = {"title": title, "author": author if isinstance(author, str) else None,
+            "aweme_id": ident, "created": row.get("created"), "text": body,
+            "url": dest.canonical or "https://www.douyin.com/video/" + ident, "characters": len(body)}
+    dom = row["status"] == "article_dom"
+    if dom:
+        data["url"] = "https://www.douyin.com/article/" + ident
+    return bounded(result(detail["source"], data, status="partial" if missing else "ok",
+                          input_kind=kind, evidence_scope="article_rendered_text" if dom else "article_detail_markdown",
+                          missing_fields=missing, matched_item_id=True, identity_verified=not bool(share.code),
+                          truncated=False))
+
+
+def read_url(url: str, douyin_discover: bool = False) -> dict[str,Any]:
+    """Read public HTTPS URLs or pasted Douyin shares. Optional douyin_discover searches an unresolved title for candidates only. No paid calls. Video metadata is not a transcript."""
+    try:
+        share = douyin_share.parse(url)
+    except ValueError as exc:
+        return fail("lookup/douyin", str(exc) if ERROR_CODE.fullmatch(str(exc)) else "INVALID_URL")
+    if share:
+        return _douyin_read(share, discover=douyin_discover is True)
     routed = _route_or_fail(url)
     if isinstance(routed, dict):
         return routed
@@ -542,6 +666,15 @@ def read_comments(url: str, limit: int = 5) -> dict[str,Any]:
 
 def read_media(url: str) -> dict[str,Any]:
     """Return available media metadata or subtitles. Does not download files or claim to inspect pixels/audio."""
+    try:
+        share = douyin_share.parse(url)
+    except ValueError as exc:
+        return fail("lookup/douyin", str(exc) if ERROR_CODE.fullmatch(str(exc)) else "INVALID_URL")
+    if share:
+        out = _douyin_read(share, discover=False)
+        if out.get("success"):
+            out["evidence_scope"] = "metadata_or_subtitles_only"
+        return out
     routed = _route_or_fail(url)
     if isinstance(routed, dict):
         return routed
@@ -767,10 +900,12 @@ def get_capabilities() -> dict[str,Any]:
             "read_url":["x","xiaohongshu","weixin","youtube","bilibili","douyin","public HTTPS"],
             "comments":["xiaohongshu"],"media":["x","xiaohongshu","weixin","youtube","bilibili","douyin"],
             "user_posts":["x","douyin"],
+            "douyin":{"shares":["https","short","pasted","code"],"body":["article_rendered_text","article_detail_markdown"],
+                      "code_resolution":"app_link_or_explicit_local_resolver","title_hits":"candidates_only"},
             "web_search":[*KEYED_ORDER["china"],*(p+"-keyless" for p in KEYLESS_ORDER["global"])],
             "web_search_order":{r:[*KEYED_ORDER[r],*(p+"-keyless" for p in KEYLESS_ORDER[r])] for r in KEYED_ORDER},
             "docs":["context7-anonymous"],
-            "limitations":["no write/download/interactive browser","Xiaohongshu requires signed note URL or recent same-provider search","short links require original URL","subtitles/metadata are not visual evidence","keyed web search uses only configured free quotas under lookup QuotaGuard and skips providers without keys; keyless engines run under cross-process host rate limits and stop on CAPTCHA; no paid overage or account fallback","admitted routes are not live health checks"]}
+            "limitations":["no write/download/interactive browser","Xiaohongshu requires signed note URL or recent same-provider search","non-Douyin short links require original URL","subtitles/metadata are not visual evidence","keyed web search uses only configured free quotas under lookup QuotaGuard and skips providers without keys; keyless engines run under cross-process host rate limits and stop on CAPTCHA; no paid overage or account fallback","admitted routes are not live health checks"]}
 
 def _offload(fn):
     if inspect.iscoroutinefunction(fn) or fn is get_capabilities:

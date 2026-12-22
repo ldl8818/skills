@@ -23,6 +23,7 @@
 
 ## 最近完成
 
+- 2026-12-22 14:18：`lookup` 新增抖音分享与长文读取闭环：新增纯解析模块 `scripts/douyin_share.py`（支持链接／`m.douyin.com`／`v.douyin.com` 短链／粘贴分享文案与防插符纯口令，纯口令不外发、不盲搜）、只读浏览器适配器 `adapters/douyin/lookup-read.js`（支持文章页块级正文提取、详情 Markdown／视频元数据读取与综合搜索标题候选，兼容 `www-hj.douyin.com` 双活网关、北京时间格式化与 `secsdk` 等待／异常兜底）及本地 CLI `scripts/douyin_read.py`（含 `--login` 登录交接与显式 `--tikhub` 付费口令查询）；同步接入 MCP `read_url`（含 `douyin_discover`）与 `read_media`、文档和离线回归测试。
 - 2026-12-22 14:12：`skill-manager` 2.11.2 解耦所有权判定与上游参考坐标：`_source_of()` 固定优先级为 `update_policy: frozen` > `source: local` > `github_url` > `unknown`，`_apply_lock()` 不再以 `.skill-lock.json` 旧记录覆盖显式 `local`/`frozen`，`update_skill.py` 拦截 `source: local` 自动覆盖；统一为 `agent-cast` 与 `neat-freak` 补齐 `github_url` 和 `github_ref: main` 作为按需合并上游的参考坐标，消除 `check` 误报。
 
 - 2026-12-19 17:55：`agent-cast` 0.2.0 转为自管（`source: local`，按需合并 Khazix 上游，保留 `d7d6b2b` 来源与 MIT 许可）：`cast.py` 权限模型由 2 档扩为 `read` / `write` / `full` 三档，新增 `scenes/exec.md`「直接执行」场景，支持 Codex `sandbox_mode="danger-full-access"`、Claude Code `bypassPermissions` 与原地脏目录修改，同时保留不乱提交、`AGENT_CAST_ACTIVE=1` 防套娃／EasyInput 静默与续聊。
@@ -44,10 +45,10 @@
 - 2026-10-30 22:07：完成 `ui` 4.2.1 与 `lookup` 2.6.1 浏览器任务空间生命周期收尾规范，关闭 6 个历史残留空间并补齐 20 项生命周期回归。
 - 2026-10-30 14:50：`lookup` 2.6.0 新增小红书笔记原生 ego Page 执行与字段裁剪（复用 OpenCLI 注册表与错误校验）。
 - 2026-10-25 19:44：`lookup` 2.4.5 确立桌面客户端内置浏览器面板选路规范与无类型门槛身份核实。
-- 2026-10-25 03:03：完成 `skill-manager` 统一委派更新与飞书资源目录保护重构。
 
 ## 最近验证
 
+- 2026-12-22 14:18：Mac Mini 验收 `lookup` 抖音分享与长文读取：`test_douyin_share.py`、`test_lookup_mcp.py`、`test_search_routes_contract.py` 与 `test_douyin_article.mjs` 全通过，`verify_frozen.py --repo .`、`git diff --check`、`CLAUDE.md` 软链与公开红线扫描全通过；本机同步 `~/.opencli/clis/douyin/lookup-read.js` 后真机实测纯口令拦截、`--discover` 搜索及真实抖音作品链接经 `www-hj.douyin.com` 双活网关读取成功（`created` 北京时间、去签名封面正常）。限制：本次缺少真实 `douyin.com/article/<id>` 直链，真机 `article_dom` 实测与 `--tikhub` 付费口令路径未运行。
 - 2026-12-22 14:12：Mac Mini 验收 `skill-manager` 2.11.2 与自管 Skill 上游参考字段统一：`skill-manager/tests` 174 项全通过（含新增 4 项来源优先级、lock 隔离与更新保护测试，去 `SKILL_MANAGER_HOME` 环境覆盖复跑）、`verify_frozen.py --repo .`（5 项）、`git diff --check` 与公开红线扫描全通过；本机实测 `list_skills.py` 显示 `agent-cast`／`neat-freak` 为 `本地 (KKKKhazix/khazix-skills)`、`scan_and_check.py --include-frozen` 消除误报、`update_skill.py agent-cast` 安全拦截并提示参考上游。
 
 - 2026-12-19 18:01：Mac Mini 验收 `agent-cast` 0.2.0：新增 `agent-cast/tests/test_access_modes.py` 6 项离线单测与 `skill-manager/tests` 170 项单测全通过；`verify_frozen.py --repo .`、`git diff --check`、公开红线扫描与 `list_skills.py` 自管识别通过；`agy_profile.py sync` 同步 `agy1`/`agy2` 完成；Codex 真机 `exec` 实测确认 `sandbox: danger-full-access`、脏目录原地改写、跨目录写入与 `AGENT_CAST_ACTIVE=1` 通过；Claude Code CLI 正常接受 `--permission-mode bypassPermissions` 但因账号 5 小时限额未完成实盘写入验证。

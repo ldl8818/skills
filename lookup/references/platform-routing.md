@@ -27,13 +27,30 @@
 | 小红书 | OpenCLI `xiaohongshu/search / note / comments / download` | 保留搜索结果中的完整可访问 URL、`xsec_token`／`xsec_source`；不能删参数后用裸 ID 盲读；search 失败不禁用 note／download |
 | B站 | bili-cli 搜索／详情；OpenCLI 搜索／字幕；按需音频转写 | 搜索、字幕、音频是不同动作；实际结果缺时间时不能证明最新 |
 | 公众号 | 搜索：<!-- search-route:weixin -->`yuanbao` → `anysearch` → OpenCLI `weixin/search` → `ego-lite`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
-| Douyin | OpenCLI `douyin/search / detail`；有需要再发现 `user-videos` 等动作 | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；下载落盘与多模态逐字稿交 `video-downloader`；缺少发布时间不证明最近；不可见互动数保持未知 |
+| Douyin | [分享与长文](#抖音分享与长文)走 `douyin/lookup-read`，普通视频保留 `douyin/search`、`douyin/detail` 和 `user-videos` | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；下载落盘与多模态逐字稿交 `video-downloader`；缺少发布时间不证明最近；不可见互动数保持未知 |
 
 具体参数从当前命令帮助读取；必要合约由台账与 selftest 核对，不在本文重复保存平台命令清单。
 
 平台有适配器只证明注册了部分动作。按用户实际需要分别核对搜索、排序、正文、字幕、转写和下载；记录实际使用的执行工具与换路原因，不以浏览器取得内容证明该平台的 OpenCLI 已通过。OpenCLI 的扩展路径和 ego-browser 都可以使用 Ego Lite，浏览器名称不能用来区分这两条执行路径。
 
 OpenCLI 使用 [已确认的 ego-lite 连接绑定](opencli-windows.md#profile-绑定)；`LOOKUP_OPENCLI_PROFILE` 只能指定该实际 ID 或经核实指向它的本机别名，不设产品名默认值，不暗中换到另一连接或账号。`--window background` 控制焦点，不等于所有命令都不创建窗口。
+
+## 抖音分享与长文
+
+本机在 lookup 目录内运行。使用 OpenCLI 用户适配器目录部署独立的 [lookup-read.js](../adapters/douyin/lookup-read.js)，保留现有 `douyin detail`。首次安装后比对内容和命令帮助。如果目标已存在且内容不同，先核对差异，保留本地定制。
+
+```bash
+mkdir -p "$HOME/.opencli/clis/douyin"
+cp -n adapters/douyin/lookup-read.js "$HOME/.opencli/clis/douyin/lookup-read.js"
+cmp adapters/douyin/lookup-read.js "$HOME/.opencli/clis/douyin/lookup-read.js"
+node scripts/opencli-run.mjs douyin lookup-read --help -f json
+```
+
+- 将完整分享文本通过标准输入送入 [douyin_read.py](../scripts/douyin_read.py)，或将原文作为 MCP `read_url` 的 `url`。支持抖音作品链接（含 `m.douyin.com`／`m.iesdouyin.com`）、含链接的分享文本、抖音短链和带双侧装饰符的口令。短链逐跳检查域名、HTTPS 和公网地址，只向已绑定浏览器传入作品数字 ID。`douyin_read.py` 退出码约定：`0` 表示完整结果，`3` 表示部分结果或 `--login` 待人工扫码，`1` 表示失败。
+- 纯口令在本机分离标题和口令，不拼接短链、不向搜索引擎提交口令。默认返回 `DOUYIN_SHARE_UNRESOLVED`。加 `--discover` 或传 `douyin_discover=true` 仅用标题在抖音综合搜索中找候选。即使只有一条同名结果也不能据此认定原稿。用原客户端打开口令后可单独传入目标作品链接，若把口令和链接同时粘贴，按链接读并标记两者关系未核实。
+- 仅限本机、已获明确单次付费和外发许可时，可通过 `--tikhub` 与进程环境中的 `TIKHUB_API_KEY` 使用 [TikHub 口令查询](https://docs.tikhub.io/406098637e0)。会向该服务提交整段分享文本，可能计费。仅保留可验证的作品 ID，冲突、仅返回文章内部 ID、异常响应均停止。没有启用自动重试、MCP 付费调用或备用账户。
+- 抖音主站出现 `AUTH_REQUIRED` 后暂停自动请求。用 `python3 scripts/douyin_read.py --login` 在原绑定的 Ego Lite 打开主站，按[登录交接](opencli-windows.md#登录准备与恢复)由用户扫码。用户交回后用原动作复核。创作者后台的认证结果只能用于诊断。遇到验证或风控时停止。
+- 抖音文章链接按原路径打开，校验当前作品编号，仅提取日期标题下方的可见正文块（段落、小标题、列表、引用、表格行），检查文本稳定性并排除播放器、说明和评论；正文含图片或表格时标记 `article_media_omitted`（`status=partial`）。普通作品详情中的长文另取 Markdown。保留换行并检查作品 ID、已知标题、预览标志和可疑的 499 字片段，超过上限返回错误。登录页、搜索卡、摘要、普通视频描述均不能证明取得了长文。正式验收还要回对作者、发布时间、篇首篇尾和实际完整性。测试和公开报告只用合成数据。
 
 ## 时效与内容
 
