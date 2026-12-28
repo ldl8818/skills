@@ -20,7 +20,10 @@ SOURCE = "opencli/twitter/thread"
 X_ERRORS = {"BROWSER_CONNECT", "AUTH_REQUIRED", "SECURITY_BLOCK", "RATE_LIMITED", "RATE_LIMIT",
             "LOOKUP_UPSTREAM_STATE_INVALID", "OPENCLI_PROFILE_REJECTED", "OPENCLI_TRANSPORT_REJECTED",
             "OPENCLI_VERSION_UNAVAILABLE", "OPENCLI_VERSION_UNSUPPORTED", "OPENCLI_CONFIG_REJECTED",
-            "OPENCLI_RUN_CONFIG_INVALID", "OPENCLI_START_FAILED", "OPENCLI_ENTRY_TIMEOUT"}
+            "OPENCLI_RUN_CONFIG_INVALID", "OPENCLI_START_FAILED", "OPENCLI_ENTRY_TIMEOUT",
+            "COMMAND_EXEC", "EMPTY_RESULT", "LOGIN_WALL", "SESSION_BUSY", "ADAPTER_LOAD", "SELECTOR", "CONFIG", "NOT_FOUND"}
+# Adapters report HTTP failures inside a COMMAND_EXEC message; only the status is used.
+HTTP_ERRORS = {"401": "AUTH_REQUIRED", "404": "NOT_FOUND", "429": "RATE_LIMITED"}
 URL = re.compile(r"https://(?:www\.)?(?:x\.com|twitter\.com)/(?:[A-Za-z0-9_]{1,15}|i/web)/status/([0-9]{1,20})(?:[/?#][^\s]*)?\Z", re.ASCII)
 
 
@@ -73,6 +76,9 @@ def error_code(payload, stderr, fallback):
             return "OUTCOME_UNKNOWN"
         if code in ("profile_disconnected", "extension_not_connected"):
             code = "BROWSER_CONNECT"
+        if code == "COMMAND_EXEC":
+            status = re.search(r"\bHTTP (\d{3})\b", str(error.get("message") or ""))
+            code = HTTP_ERRORS.get(status.group(1), code) if status else code
         if isinstance(code, str) and code in X_ERRORS:
             fallback = code
     return fallback

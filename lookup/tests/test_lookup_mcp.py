@@ -143,9 +143,17 @@ class LookupMCPTests(unittest.TestCase):
         self.assertEqual(m.route("https://youtu.be/abcdefghijk")[0],"youtube")
         self.assertEqual(m.route("https://www.bilibili.com/video/BVabcdefghij")[1],"BVabcdefghij")
         self.assertEqual(m.route("https://www.douyin.com/video/123")[1],"123")
-        self.assertFalse(m.read_comments("https://x.com/example/status/123")["success"])
+        self.assertEqual(m.read_comments("https://mp.weixin.qq.com/s/example")["error"],"COMMENTS_NOT_SUPPORTED")
         self.assertFalse(m.read_url(CANONICAL)["success"])
-        self.assertFalse(m.read_url("https://xhslink.com/example")["success"])
+        for url,expected in [
+            ("https://www.youtube.com/shorts/abcdefghijk",("youtube","https://www.youtube.com/watch?v=abcdefghijk")),
+            ("https://x.com/i/article/99",("x_article","https://x.com/i/article/99")),
+            ("https://x.com/example/article/99",("x_article","https://x.com/i/article/99")),
+            ("https://www.reddit.com/r/test/comments/1abc23/title/",("reddit","1abc23")),
+            ("https://www.v2ex.com/t/42#reply1",("v2ex","42")),
+            ("https://news.ycombinator.com/item?id=42",("hackernews","42")),
+            ("https://www.reddit.com/r/test/",("web","https://www.reddit.com/r/test/"))]:
+            self.assertEqual(m.route(url),expected)
 
     def test_sanitize_field_rows(self):
         data=[{"field":"标题","value":"test"},{"field":"cookie","value":"secret"},{"field":"图片","value":["https://example.com/a?signature=secret"]}]
@@ -247,7 +255,7 @@ class LookupMCPTests(unittest.TestCase):
                 original.release()
         async def exercise():
             with original:
-                task = asyncio.create_task(m._offload(m.read_x_post)("https://x.com/example/status/123"))
+                task = asyncio.create_task(m._tool(m.read_x_post)("https://x.com/example/status/123"))
                 self.assertTrue(await asyncio.to_thread(entered.wait, 2))
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
@@ -309,13 +317,16 @@ class LookupMCPTests(unittest.TestCase):
         self.assertTrue(out["success"])
         self.assertEqual(run.call_args.args[0][0],sys.executable)
 
-    def test_offload_wraps_sync_tools_as_async_preserving_name(self):
-        import inspect
-        wrapped=m._offload(m.read_url)
+    def test_tools_are_async_named_and_attach_next_step(self):
+        import asyncio, inspect
+        wrapped=m._tool(m.read_url)
         self.assertTrue(inspect.iscoroutinefunction(wrapped))
         self.assertEqual(wrapped.__name__,"read_url")
-        self.assertIs(m._offload(m.search_web),m.search_web)
-        self.assertIs(m._offload(m.get_capabilities),m.get_capabilities)
+        self.assertEqual(list(inspect.signature(wrapped).parameters),["url","douyin_discover","offset","lang"])
+        with patch.object(m,"execute",return_value=(1,b'{"ok":false,"error":{"code":"AUTH_REQUIRED"}}',b"")):
+            out=asyncio.run(m._tool(m.search_platform)("x","test"))
+        self.assertEqual((out["error"],out["next"]),("AUTH_REQUIRED",m.NEXT_STEPS["AUTH_REQUIRED"]))
+        self.assertNotIn("next",asyncio.run(m._tool(m.get_capabilities)()))
 
     def test_exa_passes_objective_and_detects_meta_rate_limit(self):
         import asyncio
@@ -381,6 +392,201 @@ class LookupMCPTests(unittest.TestCase):
 
         normal = run_with_text("Title: Handling HTTP 401 Unauthorized and API Rate Limit\nURL: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401\nSnippet: How to handle rate limit responses.")
         self.assertTrue(normal["success"])
+
+class PlatformParityTests(unittest.TestCase):
+    def setUp(self):
+        m.READ_CACHE.clear(); m.XHS_CACHE.clear(); m.WEIXIN_CACHE.clear()
+
+    def call(self, fn, *args, rows=None, **kwargs):
+        """Run a tool against a synthetic upstream; returns (output, argv lists)."""
+        payload = json.dumps({"ok": True, "data": rows if rows is not None else [{"id": "1", "title": "t"}]}).encode()
+        with patch.object(m, "execute", return_value=(0, payload, b"")) as run:
+            out = fn(*args, **kwargs)
+        return out, [c.args[0][2:] for c in run.call_args_list]
+
+    def test_filters_reach_the_cli(self):
+        window = ["--window", "background", "-f", "json"]
+        cases = [
+            (("x", "q", 3, "latest"), {}, ["twitter", "search", "q", "--limit", "3", "--product", "live", *window]),
+            (("x", "q", 3), {"author": "@example", "content_type": "video"},
+             ["twitter", "search", "q", "--limit", "3", "--has", "videos", "--from", "example", *window]),
+            (("xiaohongshu", "q", 3, "popular", "week"), {},
+             ["xiaohongshu", "search", "q", "--limit", "3", "--sort", "most-liked", "--publish-time", "week", *window]),
+            (("reddit", "q", 3, "latest", "day"), {"community": "test"},
+             ["reddit", "search", "q", "--limit", "3", "--sort", "new", "--time", "day", "--subreddit", "test", *window]),
+            (("bilibili", "q", 3), {"page": 2}, ["bilibili", "search", "q", "--limit", "3", "--page", "2", *window]),
+            (("hackernews", "q", 3, "latest"), {}, ["hackernews", "search", "q", "--limit", "3", "--sort", "date", "-f", "json"]),
+        ]
+        for args, kwargs, expected in cases:
+            out, argv = self.call(m.search_platform, *args, **kwargs)
+            self.assertTrue(out["success"], args)
+            self.assertEqual(argv, [expected])
+        _, argv = self.call(m.search_platform, "x", "q", time_range="week")
+        self.assertRegex(argv[0][2], r"^q since:\d{4}-\d{2}-\d{2}$")
+
+    def test_unsupported_filters_are_refused_not_ignored(self):
+        for kwargs in ({"platform": "douyin", "sort": "latest"}, {"platform": "xiaohongshu", "time_range": "year"},
+                       {"platform": "youtube", "author": "a"}, {"platform": "x", "page": 2},
+                       {"platform": "weixin", "sort": "latest"}):
+            out, argv = self.call(m.search_platform, query="q", **kwargs)
+            self.assertEqual(out["error"], "UNSUPPORTED_FILTER", kwargs)
+            self.assertIn("max_limit", out["supported"])
+            self.assertEqual(argv, [])
+        for kwargs in ({"author": "--profile"}, {"limit": 51}, {"page": 0}, {"page": True}):
+            out, argv = self.call(m.search_platform, "x", "q", **kwargs)
+            self.assertEqual((out["error"], argv), ("INVALID_ARGUMENTS", []), kwargs)
+
+    def test_short_list_and_kept_fields(self):
+        rows = [{"id": "1", "text": "t", "is_retweet": True, "cookie": "secret",
+                 "quoted_tweet": {"id": "2", "text": "quoted", "url": "https://x.com/a/status/2"}}]
+        out, _ = self.call(m.get_user_posts, "x", "example", 5, "latest", rows=rows)
+        self.assertIn("fewer_rows_than_requested", out["missing_fields"])
+        self.assertTrue(out["data"][0]["is_retweet"])
+        self.assertEqual(out["data"][0]["quoted_tweet"]["text"], "quoted")
+        self.assertNotIn("secret", str(out))
+
+    def test_x_comments_exclude_post_and_parents_and_mark_author(self):
+        rows = [{"id": "50", "author": "parent", "text": "p"}, {"id": "100", "author": "a", "text": "post"},
+                {"id": "101", "author": "a", "text": "thread"}, {"id": "102", "author": "b", "text": "reply"}]
+        out, argv = self.call(m.read_comments, "https://x.com/a/status/100", 5, rows=rows)
+        self.assertEqual([(r["id"], r["is_author"]) for r in out["data"]], [("101", True), ("102", False)])
+        self.assertEqual(argv[0][:5], ["twitter", "thread", "100", "--limit", "10"])
+        out, _ = self.call(m.read_comments, "https://x.com/a/status/999", 5, rows=rows)
+        self.assertEqual(out["error"], "TARGET_NOT_VERIFIED")
+
+    def test_comments_nested_replies_and_limits(self):
+        url = "https://www.reddit.com/r/test/comments/1abc23/t/"
+        rows = [{"type": "L0", "text": str(i)} for i in range(9)]
+        out, argv = self.call(m.read_comments, url, 2, True, rows=rows)
+        self.assertEqual(argv[0][:7], ["reddit", "read", "1abc23", "--limit", "2", "--depth", "3"])
+        self.assertEqual(len(out["data"]), 9)  # nested rows are not cut at the top-level limit
+        out, argv = self.call(m.read_comments, "https://www.youtube.com/watch?v=abcdefghijk", 2, True)
+        self.assertEqual((out["error"], argv), ("UNSUPPORTED_FILTER", []))
+
+    def test_x_article_is_read_behind_a_bare_link_post(self):
+        post = {"id": "7", "url": "https://x.com/a/status/7", "author": "a", "text": "https://t.co/abc",
+                "created_at": "2026-12-01", "has_media": False}
+        article = {"title": "T", "author": "a", "content": "body", "url": post["url"]}
+        replies = [(0, json.dumps({"ok": True, "data": [d]}).encode(), b"") for d in (post, article)]
+        with patch.object(m, "execute", side_effect=replies[1:]) as run, patch.object(m._x, "execute", side_effect=replies[:1]):
+            out = m.read_url(post["url"])
+        self.assertEqual(run.call_args.args[0][2:5], ["twitter", "article", post["url"]])
+        self.assertEqual((out["data"]["title"], out["data"]["text"], out["data"]["published_at"]), ("T", "body", "2026-12-01"))
+        # A failed article read must not lose the verified post.
+        with patch.object(m, "execute", return_value=(1, b"{}", b"")), patch.object(m._x, "execute", side_effect=replies[:1]):
+            out = m.read_url(post["url"])
+        self.assertEqual((out["success"], out["data"]["text"]), (True, "https://t.co/abc"))
+
+    def test_long_bodies_and_transcripts_page_without_refetching(self):
+        body = "".join(chr(0x4e00 + i % 500) for i in range(m.MAX_TEXT * 2 + 5))
+        page = m.fetch_local.FetchedPage(body, "text/plain", "https://example.com/long")
+        with patch.object(m, "fetch_public", return_value=(page, page.final_url)) as fetch:
+            first = m.read_url(page.final_url)
+            text, out = first["data"]["text"], first
+            while "next_offset" in out:
+                self.assertIn("truncated_text", out["missing_fields"])
+                out = m.read_url(page.final_url, offset=out["next_offset"])
+                text += out["data"]["text"]
+            beyond = m.read_url(page.final_url, offset=10 ** 7)
+            fetch.assert_called_once()
+        self.assertEqual(text, body)
+        self.assertNotIn("truncated_text", out["missing_fields"])
+        self.assertEqual(beyond["error"], "OFFSET_OUT_OF_RANGE")
+        lines = [{"index": i, "from": f"{i}s", "content": f"line {i}"} for i in range(m.PAGE_ROWS + 30)]
+        first, argv = self.call(m.read_url, "https://www.bilibili.com/video/BVabcdefghij?p=2", lang="ai-zh", rows=lines)
+        self.assertEqual(argv[0][:7], ["bilibili", "subtitle", "BVabcdefghij", "--lang", "ai-zh", "--page", "2"])
+        rest, argv = self.call(m.read_url, "https://www.bilibili.com/video/BVabcdefghij?p=2", offset=first["next_offset"], lang="ai-zh")
+        self.assertEqual((len(first["data"]) + len(rest["data"]), argv), (len(lines), []))
+        for bad in ({"offset": -1}, {"offset": True}, {"lang": "--x"}):
+            self.assertEqual(m.read_url("https://example.com/", **bad)["error"], "INVALID_ARGUMENTS")
+
+    def test_video_metadata_and_channel_are_records(self):
+        rows = [{"field": "title", "value": "T"}, {"field": "publishDate", "value": "2026-12-01"}, {"field": "cookie", "value": "secret"}]
+        out, argv = self.call(m.read_media, "https://youtu.be/abcdefghijk", rows=rows)
+        self.assertEqual(out["data"], {"title": "T", "publishDate": "2026-12-01"})
+        self.assertEqual(argv[0][:2], ["youtube", "video"])
+        rows = [{"field": "name", "value": "C"}, {"field": "---", "value": "--- Recent Videos ---"},
+                {"field": "V", "value": "1:03 | C | https://www.youtube.com/watch?v=abcdefghijk"}]
+        out, _ = self.call(m.get_user_posts, "youtube", "@example", rows=rows)
+        self.assertEqual(out["data"]["recent_videos"], [{"title": "V", "duration": "1:03", "url": "https://www.youtube.com/watch?v=abcdefghijk"}])
+
+    def test_trending_and_community(self):
+        out, argv = self.call(m.get_trending, "v2ex", 3)
+        self.assertEqual(argv, [["v2ex", "hot", "--limit", "3", "-f", "json"]])
+        out, argv = self.call(m.get_trending, "reddit", 3, "test", "latest")
+        self.assertEqual(argv[0][:7], ["reddit", "subreddit", "test", "--limit", "3", "--sort", "new"])
+        for args in (("reddit", 3, "../x"), ("shell",)):
+            out, argv = self.call(m.get_trending, *args)
+            self.assertEqual((out["error"], argv), ("INVALID_ARGUMENTS", []))
+        self.assertEqual(self.call(m.get_trending, "x", 3, "test")[0]["error"], "UNSUPPORTED_FILTER")
+
+    def test_upstream_errors_are_specific_and_empty_is_not_a_failure(self):
+        for error, expected in [({"code": "COMMAND_EXEC", "message": "HTTP 429: private"}, "RATE_LIMITED"),
+                                ({"code": "COMMAND_EXEC", "message": "HTTP 404: private"}, "NOT_FOUND"),
+                                ({"code": "COMMAND_EXEC", "message": "private"}, "COMMAND_EXEC"),
+                                ({"code": "LOGIN_WALL", "message": "private"}, "LOGIN_WALL")]:
+            with patch.object(m, "execute", return_value=(1, json.dumps({"ok": False, "error": error}).encode(), b"")):
+                for platform in ("x", "youtube"):
+                    out = m.search_platform(platform, "q")
+                    self.assertEqual(out["error"], expected)
+                    self.assertNotIn("private", str(out))
+        with patch.object(m, "execute", return_value=(66, b'{"ok":false,"error":{"code":"EMPTY_RESULT"}}', b"")):
+            out = m.search_platform("youtube", "q")
+        self.assertEqual((out["data"], out["missing_fields"]), ([], ["unverified_empty"]))
+
+    def test_short_links_stay_on_their_own_platform(self):
+        from unittest.mock import MagicMock
+        def follow(url, location):
+            conn = MagicMock(); res = conn.getresponse.return_value
+            res.status = 302; res.getheader.return_value = location
+            with patch.object(m, "public_addresses", return_value=["8.8.8.8"]), patch.object(m, "PinnedHTTPS", return_value=conn) as pinned:
+                try: return m.route(url), pinned.call_count
+                except ValueError as exc: return str(exc), pinned.call_count
+        self.assertEqual(follow("http://b23.tv/abc", "https://www.bilibili.com/video/BVabcdefghij?p=1"), (("bilibili", "BVabcdefghij"), 1))
+        routed, _ = follow("https://xhslink.com/a/abc", SIGNED)
+        self.assertEqual((routed[0], "xsec_token" in routed[1]), ("xiaohongshu", True))
+        for location in ("https://evil.example/", "https://127.0.0.1/", None):
+            routed, calls = follow("https://b23.tv/abc", location)
+            self.assertIsInstance(routed, str)
+            self.assertEqual(calls, 1)
+
+    def test_signed_weixin_result_is_usable_but_never_returned(self):
+        from unittest.mock import MagicMock
+        signed = "https://mp.weixin.qq.com/s?src=11&timestamp=1&ver=1&signature=synthetic-value&new=1"
+        out, _ = self.call(m.search_platform, "weixin", "q", 1, page=2, rows=[{"title": "t", "url": signed}])
+        bare = out["data"][0]["url"]
+        self.assertNotIn("synthetic-value", str(out))
+        self.assertEqual(m.route(bare), ("weixin", signed))
+        # WeChat may answer with its verification page; that is a block, not a malformed URL.
+        conn = MagicMock(); res = conn.getresponse.return_value
+        res.status = 302; res.getheader.return_value = "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=synthetic-value"
+        with patch.object(m, "public_addresses", return_value=["8.8.8.8"]), patch.object(m, "PinnedHTTPS", return_value=conn) as pinned:
+            out = m.read_url(bare)
+        self.assertEqual((out["error"], pinned.call_count), ("SECURITY_BLOCK", 1))
+        self.assertNotIn("synthetic-value", str(out))
+
+    def test_weixin_follows_skill_route_then_opencli(self):
+        article = {"title": "a", "url": "https://mp.weixin.qq.com/s/example", "summary": "s"}
+        other = {"title": "b", "url": "https://mp.weixin.qq.com.evil.example/s/x", "summary": "s"}
+        def run(results, **kwargs):
+            with patch.object(m, "search_disabled", return_value=False), patch.object(m, "keyed_configured", return_value=True), \
+                    patch.object(m, "keyed_search", side_effect=results) as keyed, \
+                    patch.object(m, "opencli", return_value=m.result("opencli/weixin/search", [article])) as cli:
+                return m.search_platform("weixin", "q", 3, **kwargs), keyed, cli
+        order = search_routes.ROUTES["weixin"]
+        out, keyed, cli = run([([article], "OK")])
+        self.assertEqual((out["source"], keyed.call_args.args[0]), (order[0], order[0]))
+        self.assertIn("mp.weixin.qq.com", keyed.call_args.args[3])
+        cli.assert_not_called()
+        out, keyed, cli = run([(None, "QUOTA_EXCEEDED"), ([other], "OK")])
+        self.assertEqual([c.args[0] for c in keyed.call_args_list], list(order))
+        self.assertEqual([c.get("error") for c in out["fallback_chain"]], ["QUOTA_EXCEEDED", "NO_MATCHING_DOMAIN", None])
+        cli.assert_called_once()
+        out, _, cli = run([(None, "OUTCOME_UNKNOWN")])
+        self.assertEqual(out["error"], "OUTCOME_UNKNOWN"); cli.assert_not_called()
+        out, _, cli = run([(None, "QUOTA_EXCEEDED")], time_range="week")
+        self.assertEqual(out["error"], "UNSUPPORTED_FILTER"); cli.assert_not_called()
+
 
 ROW = {"title":"synthetic","url":"https://example.com/a","author":None,"published_at":None,"summary":"synthetic snippet"}
 KEYLESS_OK = {"success":True,"status":"partial","source":"exa","data":["https://example.com ok"],"untrusted_content":True,"cost_mode":"keyless"}
@@ -549,6 +755,84 @@ class SearchWebChainTests(unittest.TestCase):
             guard.switches_path.write_text("invalid")
             self.assertEqual(asyncio.run(m.search_web("query"))["error"], "SEARCH_CONFIG_UNAVAILABLE")
             self.assertEqual(anon.call_count, 1)
+
+    def run_filtered(self, results, **kwargs):
+        import asyncio
+        from unittest.mock import AsyncMock
+        calls = []
+        def fake(provider, q, n, extra=()):
+            calls.append((provider, q, extra))
+            return results(provider)
+        configured = kwargs.pop("configured", True)
+        with patch.object(m, "search_disabled", return_value=False), patch.object(m, "keyed_configured", return_value=configured), \
+                patch.object(m, "keyed_search", side_effect=fake), \
+                patch.object(m, "keyless_search", new=AsyncMock(side_effect=keyless_ok)) as anon:
+            return asyncio.run(m.search_web("q", 3, **kwargs)), calls, anon
+
+    def test_web_filters_reach_capable_providers_and_rows_are_verified(self):
+        hit = {**ROW, "url": "https://docs.example.com/a"}
+        out, calls, _ = self.run_filtered(lambda p: ([ROW, hit, {**ROW, "url": "https://notdocs.example.com.evil.org/"}], "OK"),
+                                          include_domains=["docs.example.com"], time_range="week")
+        self.assertEqual(out["data"], [hit])
+        self.assertEqual(calls, [("exa", "q", ("--days", "7", "--include-domain", "docs.example.com"))])
+        out, calls, _ = self.run_filtered(lambda p: ([ROW], "OK"), include_domains=["other.org"], region="china")
+        self.assertFalse(out["success"])
+        errors = {c["provider"]: c["error"] for c in out["fallback_chain"]}
+        self.assertEqual((errors["anysearch"], errors["tavily"]), ("UNSUPPORTED_FILTER", "NO_MATCHING_DOMAIN"))
+        self.assertNotIn("anysearch", [c[0] for c in calls])
+
+    def test_filtered_search_never_uses_unfiltered_anonymous_endpoints(self):
+        out, calls, anon = self.run_filtered(lambda p: (None, "RATE_LIMITED"), configured=False, time_range="day")
+        self.assertFalse(out["success"])
+        anon.assert_not_called()
+        self.assertEqual([c[0] for c in calls], ["keenable", "ddg"])
+
+    def test_pinned_provider_and_invalid_filters(self):
+        out, calls, _ = self.run_filtered(lambda p: ([ROW], "OK"), configured=False, provider="wikipedia")
+        self.assertEqual((out["source"], [c[0] for c in calls]), ("wikipedia", ["wikipedia"]))
+        out, calls, anon = self.run_filtered(lambda p: ([ROW], "OK"), configured=False, provider="doubao")
+        self.assertEqual((out["error"], calls, anon.call_count), ("KEY_NOT_CONFIGURED", [], 0))
+        for kwargs in ({"provider": "shell"}, {"include_domains": ["https://a.com"]}, {"include_domains": ["a.com --x"]},
+                       {"time_range": "hour"}, {"mode": "all"}):
+            out, calls, _ = self.run_filtered(lambda p: ([ROW], "OK"), **kwargs)
+            self.assertEqual((out["error"], calls), ("INVALID_ARGUMENTS", []), kwargs)
+        self.assertEqual(self.run_filtered(None, mode="multi", time_range="day")[0]["error"], "UNSUPPORTED_FILTER")
+
+    def test_multi_mode_merges_and_reports_channels(self):
+        import asyncio
+        payload = {"results": [{"title": "t", "url": "https://example.com/a?token=fixture", "snippet": "s",
+                                "sources": [{"provider": "exa", "rank": 1}]}],
+                   "channels": [{"provider": "exa", "status": "ok", "count": 1, "error": None},
+                                {"provider": "ddg", "status": "failed", "count": 0, "error": {"code": "RATE_LIMITED", "message": "fixture"}}]}
+        with patch.object(m, "execute", return_value=(0, json.dumps(payload).encode(), b"")) as run:
+            out = asyncio.run(m.search_web("q", 3, "china", mode="multi"))
+        self.assertEqual(run.call_args.args[0][2:5], ["multi", "--group", "china"])
+        self.assertEqual(out["data"][0]["sources"], [{"provider": "exa", "rank": 1}])
+        self.assertEqual(out["channels"][1], {"provider": "ddg", "status": "failed", "count": 0, "error": "RATE_LIMITED"})
+        self.assertNotIn("fixture", str(out))
+        # The assembled command must satisfy the real CLI parser, not only the mock.
+        cli = m._web_search_module()
+        with patch.object(cli, "run_multi_cmd", return_value=0) as parsed:
+            self.assertEqual(cli.main(run.call_args.args[0][2:]), 0)
+        self.assertEqual(parsed.call_args.args[0].group, "china")
+        with patch.object(m, "execute", return_value=(2, b"", b"usage error fixture")):
+            self.assertEqual(m.multi_search("q", 3, "china")["error"], "EXECUTION_FAILED")
+
+    def test_filter_arguments_satisfy_the_real_cli_parser(self):
+        cli = m._web_search_module()
+        providers = (*search_routes.KEYED_PROVIDERS, *search_routes.KEYLESS_PROVIDERS)
+        checked = 0
+        for provider in providers:
+            for time_range in ("any", *search_routes.TIME_RANGES):
+                for include, exclude in (((), ()), (("a.com",), ()), (("a.com", "b.com"), ()), ((), ("a.com", "b.com"))):
+                    translated = search_routes.filter_args(provider, time_range, include, exclude)
+                    if translated is None:
+                        continue
+                    with patch.dict(cli.SEARCH_DISPATCH, {provider: lambda args, guard: ([], {}, "anonymous", "none")}), \
+                            patch.object(sys, "stderr"), patch.object(sys, "stdout"):
+                        self.assertEqual(cli.main([provider, *translated[0], "q"]), 0, (provider, translated))
+                    checked += 1
+        self.assertGreater(checked, 50)
 
     def test_real_cli_guard_block_and_env_pass_through(self):
         import tempfile

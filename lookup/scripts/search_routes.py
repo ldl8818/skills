@@ -2,7 +2,7 @@
 """Single source of truth for lookup web search routing order.
 
 Consumers derive from this module instead of keeping their own copy:
-  - scripts/lookup_mcp.py   search_web fallback chain, tool description and capabilities
+  - scripts/lookup_mcp.py   search_web and WeChat fallback chains, filters, tool description, capabilities
   - scripts/web-search.py   provider sets and `multi --group` presets
 
 Human-facing chains (SKILL.md, references/search-routing.md, README.md and the routing diagram
@@ -12,6 +12,8 @@ marked line; the contract test fails until code, MCP and docs agree again.
 """
 
 from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
 
 # Ordered search *API* providers per scenario (all run through web-search.py + QuotaGuard).
 # Non-API steps that docs place around them (OpenCLI platform adapters, ego-lite browser) are
@@ -60,6 +62,49 @@ def anonymous_fallback(region: str) -> tuple[str, ...]:
 
 def describe(region: str) -> str:
     return "->".join(DISPLAY_NAMES[p] for p in ROUTES[region])
+
+
+TIME_RANGES: dict[str, int] = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def filter_args(provider: str, time_range: str = "any", include: tuple[str, ...] = (),
+                exclude: tuple[str, ...] = (), now: datetime | None = None) -> tuple[list[str], str] | None:
+    """web-search.py arguments and query suffix for a filter; None when the provider cannot honour it."""
+    args: list[str] = []
+    suffix = ""
+    timed = time_range != "any"
+    if provider in ("exa", "tavily"):
+        if timed:
+            args += ["--days", str(TIME_RANGES[time_range])] if provider == "exa" else ["--time-range", time_range]
+        for option, domains in (("--include-domain", include), ("--exclude-domain", exclude)):
+            for domain in domains:
+                args += [option, domain]
+    elif provider == "yuanbao":
+        if len(include) > 1 or (include and exclude):
+            return None
+        if timed:
+            args += ["--freshness", {"day": "d1", "week": "d7", "month": "m1", "year": "y1"}[time_range]]
+        if include or exclude:
+            args += ["--site", include[0] if include else "exclude:" + "|".join(exclude)]
+    elif provider == "keenable":
+        if len(include) > 1 or exclude:
+            return None
+        if timed:
+            since = (now or datetime.now(timezone.utc)) - timedelta(days=TIME_RANGES[time_range])
+            args += ["--published-after", f"{since:%Y-%m-%d}"]
+        if include:
+            args += ["--site", include[0]]
+    elif provider in ("ddg", "bing"):
+        if timed:
+            if provider == "bing" and time_range == "year":
+                return None
+            args += ["--timelimit", time_range[0]]
+        parts = ["(" + " OR ".join("site:" + d for d in include) + ")" if len(include) > 1 else "site:" + include[0]] \
+            if include else []
+        suffix = " ".join([*parts, *("-site:" + d for d in exclude)])
+    elif timed or include or exclude:
+        return None
+    return args, suffix
 
 
 def _self_check() -> None:

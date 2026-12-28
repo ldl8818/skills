@@ -230,6 +230,15 @@ else
   bad "搜索路由契约漂移：$(printf '%s' "$route_out" | grep -m1 -E 'drifted|missing|not a prefix|unrecognised|must not' | cut -c1-200)"
 fi
 
+# 平台能力表（platform_routes.py）与 MCP、Skill 台账、上游注册表快照的契约，纯离线。
+if [[ ! -f "$SKILL_DIR/tests/test_platform_routes_contract.py" || ! -f "$SELF_DIR/platform_routes.py" ]]; then
+  skip "未随包提供平台能力契约测试，跳过 MCP 能力一致性检查"
+elif platform_out=$(cd "$SKILL_DIR" && python3 -B -m unittest tests.test_platform_routes_contract 2>&1); then
+  ok "平台能力契约一致（MCP、Skill 台账与上游注册表）"
+else
+  bad "平台能力契约漂移：$(printf '%s' "$platform_out" | grep -m1 -E 'undecided|AssertionError|Error' | cut -c1-200)"
+fi
+
 RUNNER_OK=0
 runner_stderr=$(mktemp "$TEMP_ROOT/lookup-selftest-version.XXXXXX")
 TEMP_FILES+=("$runner_stderr")
@@ -320,6 +329,14 @@ if [[ "$RUNNER_OK" -eq 1 && "$PROVIDERS_OK" -eq 1 ]]; then
   done < <(jq -c '.actions[].providers[] | select(.type == "opencli" and (.status == "active" or .status == "conditional"))' "$PROVIDERS_JSON")
 else
   skip "OpenCLI 或策略台账不可用，跳过合约验证"
+fi
+
+if [[ "$RUNNER_OK" -eq 1 && -f "$SELF_DIR/platform_routes.py" ]]; then
+  if platform_drift=$(python3 -B "$SELF_DIR/platform_routes.py" --check 2>&1); then
+    ok "MCP 平台能力表与已安装 OpenCLI 的动作、参数和取值一致"
+  else
+    bad "MCP 平台能力表与已安装 OpenCLI 不一致：$(printf '%s' "$platform_drift" | head -3 | tr '\n' ';' | cut -c1-300)"
+  fi
 fi
 
 # ---------- 4. --auth 有界登录态检查 ----------

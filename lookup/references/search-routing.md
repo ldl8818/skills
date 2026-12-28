@@ -42,7 +42,7 @@
 
 ### 成本分层与免费顺序
 
-成本分层（`T0` 零费用本地／直连 → `T1` 已配置免费／有限免费额度 → `T2` 付费预留）见 `SKILL.md`「一屏通道速查」与 `providers.json`；搜索 API 先后顺序的唯一来源是 `scripts/search_routes.py`（MCP `search_web` 与 `multi` 均由它派生），文档中带 `search-route` 隐藏标记的路由链由 `tests/test_search_routes_contract.py` 校验与代码一致，改顺序先改该模块再同步标记行；本节补充账号核验与配额切换边界。
+成本分层（`T0` 零费用本地／直连 → `T1` 已配置免费／有限免费额度 → `T2` 付费预留）见 `SKILL.md`「一屏通道速查」与 `providers.json`；搜索 API 先后顺序的唯一来源是 `scripts/search_routes.py`（MCP `search_web`、公众号搜索与 `multi` 均由它派生，各引擎的时间／域名筛选翻译也在此处），文档中带 `search-route` 隐藏标记的路由链由 `tests/test_search_routes_contract.py` 校验与代码一致，改顺序先改该模块再同步标记行；本节补充账号核验与配额切换边界。
 
 所有 `T1` 通道统一遵循「**本机 `search.env` 显式配置 API Key 优先 → `mcporter` 已授权 OAuth 账号 → 官方免 Key 入口 → 宿主搜索**」的接入层次：
 

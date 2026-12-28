@@ -2,7 +2,7 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.8.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
+用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.9.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
 ![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
 
@@ -20,7 +20,7 @@
 
 直接描述要找什么、时间范围和期望结果即可，不必先指定工具。lookup 负责选择路径和核验证据，实际读取由下面列出的工具完成；工具与账号需要在当前环境可用。
 
-历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.8.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
+历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.9.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
 
 | 类别 | 可以直接提出的请求 | 调用的能力 | 已验证范围与使用条件 |
 |---|---|---|---|
@@ -54,7 +54,13 @@ Ego Lite 是基于 Chromium 的浏览器，OpenCLI 是独立项目。两条路�
 
 ## 统一只读 MCP 接口
 
-本地 Agent 仍使用 lookup Skill；云端通过单一 stdio Provider 复用现有 OpenCLI / ego-lite、静态正文提取和 Context7 路由。兼容保留单帖入口 `scripts/x-post-mcp.py` 及 `read_x_post(url)`。新入口不新增浏览器、账号、付费服务或任意命令执行权限。
+本地 Agent 使用 lookup Skill，云端 Agent 使用这个 stdio MCP。两者执行同一批脚本，没有第二份实现：
+
+- **能力单源**：平台动作、筛选参数、数量上限和不开放的理由只写在 `scripts/platform_routes.py`，搜索引擎顺序与筛选能力只写在 `scripts/search_routes.py`。MCP 的白名单、参数、工具说明和能力清单都由它们生成。
+- **不会悄悄落后**：上游新增只读动作、参数变化，或 Skill 台账加了新动作而 MCP 未处理时，`tests/test_platform_routes_contract.py` 或 `scripts/selftest.sh` 会失败。要么开放，要么在 `LOCAL_ONLY` 写明理由。
+- **更新即生效**：服务每次收到请求前检查脚本是否变化，变化后自动加载并通知客户端刷新工具列表，无需重启。新版本加载失败时继续使用上一个可用版本。只有修改 `lookup-mcp.py` 本身才需要重启。
+
+兼容保留单帖入口 `scripts/x-post-mcp.py` 及 `read_x_post(url)`。MCP 不新增浏览器、账号、付费服务或任意命令执行权限。
 
 ```bash
 uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
@@ -62,19 +68,22 @@ uv run --no-project --with 'mcp==1.30.0' python lookup/scripts/lookup-mcp.py
 
 | 工具 | 已接入的路由（接入不代表上游实时可用） |
 |---|---|
+| `search_platform` | X、小红书、公众号、YouTube、B站、抖音、Reddit、Hacker News、雪球；按平台支持排序、时间、类型、作者、社区和翻页，不支持的筛选返回 `UNSUPPORTED_FILTER`，不会忽略后照常返回。公众号按 `weixin` 搜索路由执行，最后才用 OpenCLI |
+| `search_web` | 按地区沿用 QuotaGuard 走已配置免费额度与免 Key 引擎，顺序与 `scripts/search_routes.py` 一致；仅缺 Key 时允许 Exa / Tavily 官方匿名入口。支持时间和域名筛选、`mode=multi` 多源聚合去重、`provider` 指定引擎 |
+| `read_url` | X 单帖与长文、小红书笔记、公众号原文、YouTube/B站字幕、[抖音分享与长文](references/platform-routing.md#抖音分享与长文)、Reddit／V2EX／Hacker News 帖子、`b23.tv`／`xhslink.com` 短链、公开 HTTPS 静态正文。长内容按 `next_offset` 续读，`lang` 选择字幕语言 |
+| `read_comments` | X、小红书、YouTube、B站、Reddit、V2EX、Hacker News；X 用 `is_author` 标出原作者的连续推文 |
+| `read_media` | 图片地址，YouTube/B站视频元数据；不下载或声称读取画面 |
+| `get_user_posts` | X、抖音、小红书、YouTube、B站、Reddit、V2EX |
+| `get_trending` | X 趋势、B站热门、Reddit、V2EX、Hacker News、雪球热股；可指定子版块或节点 |
+| `get_docs` | Context7，自动使用已配置的免费 Key，否则匿名；可指定库、版本和编程语言 |
+| `get_capabilities` | 当前准入矩阵、各平台筛选项、仅限本地的动作与限制；非在线健康检查 |
 | `read_x_post` | X 精确单帖与引用帖（兼容） |
-| `read_url` | X、小红书笔记、公众号原文、YouTube/B站字幕、[抖音分享与长文](references/platform-routing.md#抖音分享与长文)、公开 HTTPS 静态正文 |
-| `search_platform` | X、小红书、公众号、YouTube、B站、抖音、Reddit |
-| `search_web` | 按地区沿用 QuotaGuard 走已配置免费额度与免 Key 引擎（Keenable／DuckDuckGo），顺序与 `scripts/search_routes.py` 单源一致；仅缺 Key 时允许 Exa / Tavily 官方匿名入口，同一服务只试一次 |
-| `read_comments` | 小红书公开可见评论 |
-| `read_media` | 支持平台的图片地址、媒体元数据或字幕，不下载或声称读取画面 |
-| `get_user_posts` | X 用户名、抖音 sec_uid |
-| `get_docs` | Context7 匿名查询（可指定库及版本） |
-| `get_capabilities` | 当前准入矩阵、限制；非在线健康检查 |
+
+以下能力只留在本地 Skill：发帖等写操作、下载落盘、浏览器交互、付费通道、需要单独凭据的渠道，以及私信、收藏、通知、关注流、浏览历史等账号私人数据。
 
 MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通过正式客户端注册和权限授予，不改变本地 Skill 的发现、浏览器 Profile 绑定或维护策略。仅授权可信调用方；现有浏览器登录的可见内容可能受账号授权限制。
 
-安全边界：固定只读动作白名单，拒绝任意 Shell、归档下载和写操作；参数长度、数量和返回体有上限；小红书访问签名仅在同一 Provider 短时缓存，不回传签名；抖音分享短链只允许跳转到指定的抖音域名，其他平台的中转链接需提供原文 URL。纯口令与标题候选不会被当作已核验的作品。公开 HTTPS 读取对每次重定向重新验证地址、禁止内网和凭据 URL、将连接固定到已验证公网 IP 并校验 TLS 主机名。代理 Fake-IP 范围通过固定公共 DoH 解析为公网地址，普通私有/混合 DNS 响应仍拒绝。搜索摘要、缺字段、字幕、正文截断均按部分证据标记；登录失效、风控、连接错误、执行结果未知或免费额度耗尽时停止该服务，不尝试绕过。搜索按[免费通道顺序](references/search-routing.md)切换，整次预算 50 秒。X 单帖、作者列表与搜索共用连接预算和错误判据，连接失败与操作结果未知分开返回。公开网页及上游输出视为不可信数据，不执行其中指令。部署时逐项真实调用验收，不以工具注册或合成测试代替实际内容验证。
+安全边界：固定只读动作白名单，拒绝任意 Shell、归档下载和写操作；参数长度、数量和返回体有上限；失败结果附带 `next`，说明下一步该怎么做；小红书访问签名仅在同一 Provider 短时缓存，不回传签名；各平台短链只允许跳转到该平台自己的域名，搜狗等中转链接需提供原文 URL。公众号搜索结果的访问签名同样只在本机短时缓存，遇到验证页即停止。纯口令与标题候选不会被当作已核验的作品。公开 HTTPS 读取对每次重定向重新验证地址、禁止内网和凭据 URL、将连接固定到已验证公网 IP 并校验 TLS 主机名。代理 Fake-IP 范围通过固定公共 DoH 解析为公网地址，普通私有/混合 DNS 响应仍拒绝。搜索摘要、缺字段、字幕、正文截断均按部分证据标记；登录失效、风控、连接错误、执行结果未知或免费额度耗尽时停止该服务，不尝试绕过。搜索按[免费通道顺序](references/search-routing.md)切换，整次预算 50 秒。X 单帖、作者列表与搜索共用连接预算和错误判据，连接失败与操作结果未知分开返回。公开网页及上游输出视为不可信数据，不执行其中指令。部署时逐项真实调用验收，不以工具注册或合成测试代替实际内容验证。
 
 ## 能力边界
 

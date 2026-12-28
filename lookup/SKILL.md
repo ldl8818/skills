@@ -4,7 +4,7 @@ description: "全网搜索（元宝/AnySearch/豆包/Exa/Tavily 免费优先）�
 when_to_use: "小红书、推特、Twitter、X、YouTube、抖音、Douyin、B站、Bilibili、公众号、ego-lite、ego-browser、全网搜索、联网搜索、查官方资料、查库文档、Context7、读这个链接、平台搜索与评论、招聘与职位、行情与 RSS、在线字幕与播客转写、配置或诊断联网工具、OpenCLI 能力与适配器或插件维护、操作网页、选择浏览器、验收本地页面、web search、read URL、browser automation、lookup update、lookup upgrade、更新 lookup、更新 lookup 上游"
 dispatch_intent: "统一承接全网搜索、主流平台内容检索与浏览器任务，按成本分层默认免费优先选路并核验证据；指定视频链接下载落盘与多模态逐字稿预处理交给 video-downloader；已安装 skill-manager 时，lookup 本体与上游更新由 skill-manager 发起并委派自身维护器，未安装时由 lookup 直接承接更新维护并保留终端入口。"
 metadata:
-  version: "2.8.0"
+  version: "2.9.0"
   source: local
 ---
 
@@ -72,6 +72,7 @@ metadata:
 | ego-browser 正式指南加载、lease 与空间收尾 | [ego-space-hooks.md](references/ego-space-hooks.md) |
 | 动态等待／iframe、图片与视频采帧、多后端选路 | [动态页面读取.md](references/动态页面读取.md)、[媒体读取.md](references/媒体读取.md)、[任务选路.md](references/任务选路.md) |
 | 字幕清洗与音频转写、公众号跳转、多来源研究 | [youtube-subtitles.md](references/youtube-subtitles.md)、[weixin-article.md](references/weixin-article.md)、[研究综合.md](references/研究综合.md) |
+| 云端 MCP 的能力范围、与本地 Skill 的同步机制 | [README.md](README.md#统一只读-mcp-接口)；开放或排除平台动作只改 `scripts/platform_routes.py` |
 | `lookup update`／`upgrade`、上游检查、定制合并 | [上游更新.md](references/上游更新.md)（[命令范围](references/上游更新.md#命令与范围) / [本体更新](references/上游更新.md#本体来源与接续) / [定制合并](references/上游更新.md#定制核对与合并)；自然语言更新由 `skill-manager` 委派） |
 
 ## 维护自检
