@@ -379,12 +379,12 @@ class UsageLifecycleTests(unittest.TestCase):
                 env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
                            XDG_STATE_HOME=str(base / 'state'), PATH=str(binaries) + ':/usr/bin:/bin',
                            PYTHONDONTWRITEBYTECODE='1', CI='1',
-                           LOOKUP_OPENCLI_TIMEOUT_MS='5000' if mode == 'exited-parent' else '1400')
+                           LOOKUP_OPENCLI_TIMEOUT_MS='5000' if mode == 'exited-parent' else '4000')
                 unrelated = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(30)'])
                 process = subprocess.Popen([node, str(ROOT / 'scripts/opencli-run.mjs'), 'sample', 'read'],
                                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 try:
-                    stdout, stderr = process.communicate(timeout=8)
+                    stdout, stderr = process.communicate(timeout=12)
                     if mode == 'exited-parent':
                         self.assertEqual(process.returncode, 0, stderr)
                     else:

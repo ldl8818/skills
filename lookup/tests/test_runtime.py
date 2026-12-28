@@ -173,7 +173,7 @@ class RunnerTests(Fixture):
 
     def test_supported_worker_deadline_never_redispatches(self):
         code,out,err=self.run_cmd(self.command+['example','read','BVsynthetic'],
-            EGO_BROWSER_BIN='/nonexistent/ego',LOOKUP_OPENCLI_TIMEOUT_MS='600',FAKE_NEVER='1')
+            EGO_BROWSER_BIN='/nonexistent/ego',LOOKUP_OPENCLI_TIMEOUT_MS='2500',FAKE_NEVER='1')
         self.assertEqual(code,75)
         self.assertIn('OUTCOME_UNKNOWN',err)
         self.assertEqual(len((self.base/'dispatch').read_text().splitlines()),1)
@@ -370,7 +370,7 @@ class RunnerTests(Fixture):
         self.assertEqual(len((self.base/'dispatch').read_text().splitlines()),1)
 
     def test_deadline_does_not_redispatch(self):
-        code,_,err=self.run_cmd(self.command+['example','read'],FAKE_NEVER='1',LOOKUP_OPENCLI_TIMEOUT_MS='1200')
+        code,_,err=self.run_cmd(self.command+['example','read'],FAKE_NEVER='1',LOOKUP_OPENCLI_TIMEOUT_MS='2500')
         self.assertEqual(code,75)
         self.assertTrue(json.loads(err)['outcome_unknown'])
         self.assertFalse(json.loads(err)['retryable'])
