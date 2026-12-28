@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  Source of assets/lookup-system-architecture.png. Render with `node assets/src/render.mjs`.
+  The version comes from SKILL.md. Do not write third-party versions, command counts or test
+  counts here: they go stale. Every <code> names a file that must exist (tests/test_diagrams.py).
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="size" content="1440x930">
+<title>lookup 系统全景分层架构</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 930px; overflow: hidden; }
+  body { background: linear-gradient(180deg, #fbfcfe, #eff3f8); color: #0f172a; font-family: "PingFang SC", "Hiragino Sans GB", -apple-system, sans-serif; padding: 28px 36px; }
+  .eyebrow { font: 12px "SF Mono", Menlo, monospace; letter-spacing: 1.2px; color: #475569; display: flex; align-items: center; gap: 10px; }
+  .ver { background: #0f172a; color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 11px; letter-spacing: .4px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #cbd5e1; padding-bottom: 14px; margin-bottom: 14px; }
+  h1 { font-size: 30px; margin: 6px 0 4px; }
+  .sub { font-size: 14px; color: #475569; }
+  .facts { display: flex; gap: 10px; }
+  .facts div { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 9px 13px; font-size: 12px; color: #475569; }
+  .facts b { display: block; font-size: 14px; color: #0f172a; }
+  .layer { display: flex; gap: 14px; }
+  .name { width: 118px; flex: none; border-radius: 10px; color: #fff; padding: 12px 10px; display: flex; flex-direction: column; justify-content: center; }
+  .name i { font: 11px "SF Mono", Menlo, monospace; opacity: .85; } .name b { font-size: 15px; margin: 4px 0; } .name span { font-size: 11px; line-height: 1.45; opacity: .9; }
+  .cards { flex: 1; display: flex; gap: 12px; background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px 14px; }
+  .card { flex: 1; min-width: 0; border: 1px solid #dbe2ea; background: #f8fafc; border-radius: 10px; padding: 10px 13px; }
+  .card h2 { font-size: 15px; white-space: nowrap; }
+  code { display: inline-block; margin-top: 4px; font: 11px "SF Mono", Menlo, monospace; font-weight: 400; color: #475569; background: #fff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 2px 6px; }
+  .card p { font-size: 12.5px; line-height: 1.55; color: #475569; margin: 6px 0; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { font-size: 11px; font-weight: 600; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 2px 7px; }
+  .dark { background: #0f172a; border-color: #0f172a; color: #fff; } .dark p { color: #cbd5e1; } .dark code, .dark .tags span { background: #263248; border-color: #475569; color: #f1f5f9; }
+  .blue { background: #eff6ff; border-color: #bfdbfe; } .blue .tags span { background: #dbeafe; border-color: #93c5fd; color: #1e3a8a; }
+  .gold { background: #fefce8; border-color: #fde68a; } .gold .tags span { background: #fef3c7; border-color: #f5c96b; color: #7c4a03; }
+  .mint { background: #f0fdfa; border-color: #99f6e4; } .mint .tags span { background: #ccfbf1; border-color: #5eead4; color: #115e59; }
+  .hot { box-shadow: 0 0 0 2px #0f766e; }
+  .links { display: flex; justify-content: space-around; margin: 7px 0 7px 132px; }
+  .links span { font-size: 11px; color: #475569; background: #e2e8f0; border-radius: 999px; padding: 2px 10px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <div class="eyebrow">LOOKUP SYSTEM ARCHITECTURE <span class="ver">{{version}}</span></div>
+      <h1>lookup 系统全景分层架构</h1>
+      <div class="sub">统一接入 → 选路与防扣费 → 四类执行通道 → 配置、账本与升级</div>
+    </div>
+    <div class="facts">
+      <div><b>不需要页面</b>直接取，不开浏览器</div>
+      <div><b>需要页面</b>自有 Space，用完即关</div>
+      <div><b>不绑第三方版本</b>按命令合约与实测判断</div>
+    </div>
+  </div>
+
+  <div class="layer">
+    <div class="name" style="background:#1e293b"><i>LAYER 01</i><b>接入层</b><span>本地 Skill 与只读 MCP</span></div>
+    <div class="cards">
+      <div class="card dark"><h2>本地 AI Agent 唯一自动入口</h2><code>SKILL.md</code><p>各客户端共用一个入口；入口守卫把上游的竞争 Skill 留在自动发现目录之外，参考指南按需读取。</p><div class="tags"><span>唯一触发</span><span>入口守卫</span><span>按需加载</span></div></div>
+      <div class="card"><h2>只读 MCP Server</h2><code>scripts/lookup-mcp.py</code><p>开放哪些平台动作、筛选和上限只由一张能力表决定；上游新增动作默认不开放，不提供 Shell 和写操作。</p><div class="tags"><span>search_web</span><span>search_platform</span><span>read_url</span><span>read_comments</span><span>get_trending</span></div></div>
+    </div>
+  </div>
+  <div class="links"><span>↓ 任务意图 + 证据需求 + 授权边界</span><span>↓ 只读白名单调用</span></div>
+
+  <div class="layer">
+    <div class="name" style="background:#1d4ed8"><i>LAYER 02</i><b>策略与治理层</b><span>选路 · 防扣费 · 停止边界</span></div>
+    <div class="cards">
+      <div class="card blue"><h2>选路单源</h2><code>scripts/search_routes.py</code><p>搜索先后顺序和平台能力各有唯一来源，MCP 自动派生，文档由测试核对；免费优先，付费须确认。</p><div class="tags"><span>T0 本地 / CLI</span><span>T1 免费 API</span><span>T2 付费默认关</span></div></div>
+      <div class="card gold"><h2>防扣费门禁</h2><code>scripts/quota_guard.py</code><p>所有搜索 API 先预占额度再请求；余量触底即停，有后付费风险的渠道留安全垫，配置只许调严。</p><div class="tags"><span>短锁预占</span><span>请求</span><span>结算</span><span>熔断</span></div></div>
+      <div class="card"><h2>失败作用域</h2><code>references/failure-domains.md</code><p>登录、验证码和风控交给人处理；网站改版时，日常查询最多用浏览器兜底一次，维护模式才修适配。</p><div class="tags"><span>不偷 Cookie</span><span>不绕验证码</span><span>结果未知不重派</span></div></div>
+    </div>
+  </div>
+  <div class="links"><span>↓ API 先过门禁</span><span>↓ 站点命令</span><span>↓ 专用工具 / 静态页</span><span>↓ 页面交互</span></div>
+
+  <div class="layer">
+    <div class="name" style="background:#0f766e"><i>LAYER 03</i><b>执行层</b><span>API · OpenCLI · 专用工具 · 浏览器</span></div>
+    <div class="cards">
+      <div class="card mint"><h2>全网搜索与库文档</h2><code>scripts/web-search.py</code><p>AnySearch、元宝、豆包、Exa、Tavily，加上 Keenable、DuckDuckGo、Bing、Wikipedia 免 Key 引擎；库文档走 Context7。</p><div class="tags"><span>逐级降级</span><span>multi 并发</span><span>归档回读</span></div></div>
+      <div class="card mint hot"><h2>OpenCLI 站点命令</h2><code>scripts/opencli-space.mjs</code><p>每次命令按需新建一个 Space，沿用已登录账号，用完只关它。上游原样使用，定制全放中间层；不弹扩展窗口，打不开就报错。</p><div class="tags"><span>一次命令一个 Space</span><span>中间层适配</span><span>字段裁剪</span></div></div>
+      <div class="card"><h2>专用工具</h2><code>scripts/reach.py</code><p>随包 Agent Reach，配合 yt-dlp、bili 等专用 CLI；已知网页由本地脚本直接提取正文，不外发第三方。</p><div class="tags"><span>yt-dlp</span><span>bili</span><span>本地静态提取</span></div></div>
+      <div class="card"><h2>ego-lite 浏览器</h2><code>scripts/ego-run.mjs</code><p>点击、截图、动态页面都在自有 Space 内完成；需要登录时，把页面交给用户操作。</p><div class="tags"><span>归属凭证</span><span>登录交接</span><span>不换 Chrome</span></div></div>
+    </div>
+  </div>
+  <div class="links"><span>↕ 配置与账本</span><span>↕ 升级与回退</span><span>↕ 自检与回归</span></div>
+
+  <div class="layer">
+    <div class="name" style="background:#334155"><i>LAYER 04</i><b>运维与存储层</b><span>配置 · 账本 · 升级 · 测试</span></div>
+    <div class="cards">
+      <div class="card"><h2>密钥与绑定</h2><code>scripts/opencli-profile.mjs</code><p>搜索密钥只存本机、按需读取、不外泄；浏览器绑定确认后固定，不会悄悄换账号。</p></div>
+      <div class="card"><h2>额度与限速</h2><code>scripts/search_ratelimit.py</code><p>额度按渠道和 Key 分别记账，互不影响；请求频率跨进程统一限速，触发风控就冷却。</p></div>
+      <div class="card"><h2>托管升级</h2><code>scripts/upstream.py</code><p>新版先隔离核对命令与中间层，再跑真实请求；任一不符就留在原版本或自动退回。</p></div>
+      <div class="card"><h2>一键自检</h2><code>scripts/selftest.sh</code><p>离线核对环境、路由、平台能力和架构图；真实请求需要另外开启。</p></div>
+    </div>
+  </div>
+</body>
+</html>

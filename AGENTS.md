@@ -39,6 +39,7 @@ skills/
 - **冻结与自管 Skill 维护**：更新第三方或 `update_policy: frozen` Skill 时，按完整上游快照与本地差异合并，保留许可与来源信息，不以摘录、升版或测试通过代替完整性验收。
 - **`neat-freak` 上游维护**：保持自管策略。按需合并 Khazix `main`，用 `audit_upstream.py --repo . --skill neat-freak --upstream <上游检出目录>` 对账，保留轻量收尾、授权范围和部署证据判定。
 - **`lookup` 搜索路由单源**：搜索 API 先后顺序只在 `lookup/scripts/search_routes.py` 定义，MCP `search_web` 与 `multi` 由它派生；文档与架构图源（`lookup/assets/src/`）中的路由链带 `search-route` 隐藏标记，由 `lookup/tests/test_search_routes_contract.py` 校验。改顺序先改该模块、再同步全部标记行并重渲染架构图，不在 MCP 或文档里另写顺序。
+- **`lookup` 架构图随版本更新**：每次改 `lookup/SKILL.md` 的版本号，先按本次改动核对 `lookup/assets/src/` 两张图的内容，再在 `lookup/` 运行 `node assets/src/render.mjs`（版本号自动填入）并看图确认。`lookup/tests/test_diagrams.py` 与 `selftest.sh` 会拦下过期的图；图中不写第三方版本号、命令数和测试数。
 - **`lookup` 平台能力单源**：MCP 开放哪些平台动作、筛选参数和上限，只在 `lookup/scripts/platform_routes.py` 定义；本地 Skill 新增只读动作时，在该表开放或于 `LOCAL_ONLY` 写明理由；上游新增的动作默认不开放，由 `selftest.sh` 与升级结果列出待定项。不在 `lookup_mcp.py` 另写平台清单。
 - **`lookup` 的 OpenCLI 定制只进中间层**：不改、不复制上游文件，不写补丁；全部放 `lookup/adapters/<site>/lookup.js`，写法与检查命令见 `lookup/references/opencli-windows.md#中间层适配`。代码与文档不按 OpenCLI 具体版本号分支或计数。
 - **`lookup` 需要页面的 OpenCLI 命令只在自有 Space 内执行**：由 `lookup/scripts/opencli-space.mjs` 与 runner 强制，`lookup/tests/test_opencli_space.mjs` 会检查有没有脚本绕开；不新增经扩展开窗口、指定 CDP 地址或按版本号放行的旁路。

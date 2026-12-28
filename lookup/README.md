@@ -96,7 +96,7 @@ MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通�
 
 ## 架构概览
 
-下图从系统工程视角展示 `lookup` 四层解耦架构（多客户端接入 → 策略选路与 `quota_guard.py` 防扣费治理 → 四大执行底座 → 运维、账本与回归测试）；下方 Mermaid 流程图补充任务级执行与失败恢复路径。该图绘于 2.7.0，OpenCLI 一格中的数量、版本与「原生加速」已过时，现行做法见 [站点命令在 Space 内执行](references/opencli-windows.md#站点命令在-space-内执行)。
+下图从系统工程视角展示 `lookup` 四层解耦架构（多客户端接入 → 策略选路与 `quota_guard.py` 防扣费治理 → 四大执行底座 → 运维、账本与回归测试）；下方 Mermaid 流程图补充任务级执行与失败恢复路径。OpenCLI 一格的细节见 [站点命令在 Space 内执行](references/opencli-windows.md#站点命令在-space-内执行)。
 
 ![lookup 系统全景分层架构](assets/lookup-system-architecture.png)
 
@@ -151,7 +151,7 @@ flowchart TB
 
 职责、加载与新候选准入统一见 [任务选路.md](references/任务选路.md#职责与加载边界)。lookup 保留一个通用入口，底层工具负责执行；有竞争性的通用路由 Skill 不同时加入自动发现，上游包与原始描述保持完整。
 
-OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上游文件的 [中间层](references/opencli-windows.md#中间层适配)；入口版本范围、本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander 或自行管理 daemon；薄入口保留明确 Profile、总等待预算、认证范围与清理选项，并为已验证动作选择原生执行及裁剪输出。版本升级须核对实际命令与受影响场景。
+OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上游文件的 [中间层](references/opencli-windows.md#中间层适配)；本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander 或自行管理 daemon；薄入口固定 Profile、总等待预算与认证范围，把需要页面的命令放进自有 Space，并可裁剪输出字段。版本升级须核对实际命令与受影响场景。
 
 ## 本体与上游更新
 

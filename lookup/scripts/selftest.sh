@@ -230,6 +230,15 @@ else
   bad "搜索路由契约漂移：$(printf '%s' "$route_out" | grep -m1 -E 'drifted|missing|not a prefix|unrecognised|must not' | cut -c1-200)"
 fi
 
+# 架构图与当前版本、图源是否一致，纯离线。
+if [[ ! -f "$SKILL_DIR/tests/test_diagrams.py" || ! -d "$SKILL_DIR/assets/src" ]]; then
+  skip "未随包提供架构图源，跳过架构图检查"
+elif (cd "$SKILL_DIR" && python3 -B -m unittest tests.test_diagrams >/dev/null 2>&1); then
+  ok "架构图与当前版本、图源一致"
+else
+  bad "架构图已过期：先核对图中内容，再运行 node assets/src/render.mjs"
+fi
+
 # 平台能力表（platform_routes.py）与 MCP、Skill 台账的契约，纯离线。
 if [[ ! -f "$SKILL_DIR/tests/test_platform_routes_contract.py" || ! -f "$SELF_DIR/platform_routes.py" ]]; then
   skip "未随包提供平台能力契约测试，跳过 MCP 能力一致性检查"

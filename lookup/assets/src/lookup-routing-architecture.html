@@ -1,16 +1,14 @@
 <!doctype html>
 <!--
-  Source of assets/lookup-routing-architecture.png (2880x1700).
-  Search API order inside [data-route] rows is pinned to scripts/search_routes.py by
-  tests/test_search_routes_contract.py; update ROUTES first, then the data-step boxes here.
-  Re-render from the lookup/ directory:
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
-      --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,850 \
-      --screenshot=assets/lookup-routing-architecture.png assets/src/lookup-routing-architecture.html
+  Source of assets/lookup-routing-architecture.png. Render with `node assets/src/render.mjs`;
+  the version comes from SKILL.md. Search API order inside [data-route] rows is pinned to
+  scripts/search_routes.py by tests/test_search_routes_contract.py; update ROUTES first, then
+  the data-step boxes here.
 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="size" content="1440x850">
 <title>lookup 多通道选路与精准防扣费流程</title>
 <style>
   :root {
@@ -89,14 +87,14 @@
 <body>
   <div class="top">
     <div>
-      <div class="eyebrow">LOOKUP ROUTING FLOW <span class="ver">v2.8.0</span></div>
+      <div class="eyebrow">LOOKUP ROUTING FLOW <span class="ver">{{version}}</span></div>
       <h1>lookup 多通道选路与精准防扣费流程</h1>
       <div class="sub">免费 API 优先 → 免 Key 引擎补位 → 零费用 OpenCLI 接力 → ego-lite 兜底，统一经 QuotaGuard 按风险控额</div>
     </div>
     <div class="stats">
-      <div class="stat"><b>9 路统一一门禁</b><span>5 Key + 4 免 Key · 预占结算</span></div>
+      <div class="stat"><b>9 路统一门禁</b><span>5 Key + 4 免 Key · 预占结算</span></div>
       <div class="stat"><b>1 份路由单源</b><span>MCP 与文档自动对齐</span></div>
-      <div class="stat"><b>449 + 91</b><span>Python &amp; Node 离线测试</span></div>
+      <div class="stat"><b>自有 Space</b><span>沿用登录 · 用完即关</span></div>
     </div>
   </div>
   <div class="rule"></div>
