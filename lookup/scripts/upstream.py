@@ -435,7 +435,7 @@ def notices(store, dependencies):
                     continue
                 auto = state.get('policies', {}).get(dependency) == 'auto'
                 pending_auto = (auto and dependency == 'opencli'
-                                and auto_ready(result, state)
+                                and auto_ready(result, state, observation['current'])
                                 and time.time() - max(state.get('auto_attempted_at', 0),
                                                       state.get('auto_requested_at', 0)) >= RETRY)
                 if key in reported and not pending_auto:
@@ -445,7 +445,10 @@ def notices(store, dependencies):
                          'action': 'maintain' if pending_auto else 'notify',
                          'already_notified': key in reported,
                          'message': f'{dependency} 有新的稳定版本：{observation["current"]} → {target}。'
-                                    + ('已开启托管，将在当前任务结束后检查更新条件。' if auto else
+                                    + ('已开启托管，将在当前任务结束后检查更新条件。'
+                                       if auto and not new_major(observation['current'], target) else
+                                       '这是大版本，托管不会自动安装；确认后运行 lookup upgrade ' + dependency + '。'
+                                       if auto else
                                        '可运行 lookup upgrade ' + dependency + ' 维护。')}
                 if pending_auto:
                     state['auto_requested_at'] = time.time()
@@ -457,10 +460,15 @@ def notices(store, dependencies):
     return messages
 
 
-def auto_ready(release, state):
+def new_major(current, latest):
+    """Often changes behaviour the checks do not cover, so only the user may start it."""
+    return version_tuple(latest)[0] != version_tuple(current)[0]
+
+
+def auto_ready(release, state, current):
     try:
         age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
-        return (age >= TTL and release['latest'] not in state.get('failed_versions', []))
+        return (not new_major(current, release['latest']) and age >= TTL and release['latest'] not in state.get('failed_versions', []))
     except (KeyError, TypeError, ValueError, AttributeError, MaintenanceError):
         return False
 
@@ -815,6 +823,8 @@ def switch_version(store, dependency, automatic=False, retry=False):
         if release['status'] != 'update_available':
             return release
         if automatic:
+            if new_major(current['current'], release['latest']):
+                return {**release, 'status': 'deferred', 'reason': 'MAJOR_VERSION_NEEDS_USER'}
             try:
                 age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
             except (KeyError, TypeError, ValueError, AttributeError):

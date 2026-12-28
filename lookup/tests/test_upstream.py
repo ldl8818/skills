@@ -336,6 +336,21 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(upstream.MaintenanceError, 'CANDIDATE_VERSION_MISMATCH'):
             upstream.qualify(self.store.root/'versions/major-read/opencli', '3.0.1')
 
+    def test_new_major_waits_for_the_user_even_when_updates_are_automatic(self):
+        major = {**self.release, 'latest': '3.0.0'}
+        upstream.policy(self.store, 'opencli', 'auto')
+        with patch.object(upstream, 'latest', return_value=major), \
+             patch.object(upstream, 'prepare_candidate', side_effect=upstream.MaintenanceError('REACHED')) as prepare:
+            upstream.check(self.store, 'opencli')
+            notice, = upstream.notices(self.store, ['opencli'])
+            self.assertEqual(notice['action'], 'notify')
+            self.assertIn('大版本', notice['message'])
+            self.assertEqual(upstream.notices(self.store, ['opencli']), [], 'one reminder per version')
+            result = upstream.update(self.store, 'opencli', automatic=True)
+            self.assertEqual((result['status'], result['reason']), ('deferred', 'MAJOR_VERSION_NEEDS_USER'))
+            prepare.assert_not_called()
+            self.assertEqual(upstream.update(self.store, 'opencli')['error'], 'REACHED', 'the user may start it')
+
     def test_lookup_command_named_opencli_never_resolves_to_itself(self):
         self.baseline.unlink()
         self.baseline.symlink_to(SCRIPT.with_name('opencli-run.mjs'))
