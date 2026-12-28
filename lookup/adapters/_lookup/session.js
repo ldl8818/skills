@@ -3,11 +3,15 @@
 // the page fills in its own value when the request is made: the token never leaves the browser.
 import { CommandExecutionError } from '@jackwener/opencli/errors';
 
-const SITES = {
+// Only cookies the page's own scripts can read; an HttpOnly one can neither be used nor checked here.
+export const SITES = {
     twitter: { host: 'x.com', secret: ['ct0'], plain: ['twid'] },
     youtube: { host: 'youtube.com', secret: ['__Secure-3PAPISID', 'SAPISID'], plain: [] },
+    linkedin: { host: 'linkedin.com', secret: ['JSESSIONID'], plain: [] },
+    maimai: { host: 'maimai.cn', secret: ['csrftoken'], plain: [] },
 };
-const read = name => `((document.cookie.match(/(?:^|; )${name}=([^;]*)/) || [])[1] || '')`;
+// LinkedIn wraps its value in quotes that do not belong to the token.
+const read = name => `((document.cookie.match(/(?:^|; )${name}="?([^;"]*)/) || [])[1] || '')`;
 const mark = name => `lookup-page-cookie:${name}`;
 const onHost = (hostname, host) => hostname === host || String(hostname).endsWith('.' + host);
 

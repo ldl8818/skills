@@ -44,7 +44,7 @@ export function extend(key, spec) {
     const base = getRegistry().get(key);
     if (!base) throw new Error(`lookup adapters: OpenCLI no longer has ${key}`);
     const scripts = spec.scripts ?? [];
-    extensions.push({ key, scripts });
+    extensions.push({ key, scripts, session: spec.session });
     let loading;
     const extended = cli({ ...base, description: `${base.description ?? ''} ${MARK}`.trim(),
         columns: spec.columns ? spec.columns(base.columns ?? []) : base.columns, func: async (rawPage, kwargs, debug) => {

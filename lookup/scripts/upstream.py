@@ -57,6 +57,14 @@ class MaintenanceError(Exception):
     pass
 
 
+# Their message is lookup's own code; any other error is reported by type only.
+CODED_ERRORS = (MaintenanceError, customization.ReviewError, adapters.AdapterError, self_update.SourceError)
+
+
+def error_code(error):
+    return str(error) if isinstance(error, CODED_ERRORS) else type(error).__name__
+
+
 def version_tuple(value):
     match = re.fullmatch(r'v?(\d+(?:\.\d+){2,3})', value.strip())
     if not match:
@@ -465,10 +473,22 @@ def new_major(current, latest):
     return version_tuple(latest)[0] != version_tuple(current)[0]
 
 
-def auto_ready(release, state, current):
+def auto_block(release, state, current):
+    """Why an automatic update must not start now, or None."""
+    if new_major(current, release['latest']):
+        return 'MAJOR_VERSION_NEEDS_USER'
     try:
         age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
-        return (not new_major(current, release['latest']) and age >= TTL and release['latest'] not in state.get('failed_versions', []))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        age = -1
+    if age < TTL:
+        return 'RELEASE_OBSERVATION_PERIOD'
+    return 'VERSION_PREVIOUSLY_FAILED' if release['latest'] in state.get('failed_versions', []) else None
+
+
+def auto_ready(release, state, current):
+    try:
+        return auto_block(release, state, current) is None
     except (KeyError, TypeError, ValueError, AttributeError, MaintenanceError):
         return False
 
@@ -706,7 +726,7 @@ def opencli_customizations(store, current, candidate):
         empty.mkdir()
         scopes.extend([
             {'name': 'clis', 'live': Path.home() / '.opencli/clis', 'local': effective,
-             'base': baseline / 'clis', 'upstream': new / 'clis'},
+             'base': baseline / 'clis', 'upstream': new / 'clis', 'deployed': adapters.owned()},
             {'name': 'plugins', 'live': Path.home() / '.opencli/plugins', 'base': empty, 'upstream': empty},
         ])
         result = customization_gate(store, 'opencli', candidate['version'], scopes)
@@ -784,8 +804,9 @@ def remember_failure(store, version):
     """Automatic updates do not try this version again."""
     with store.lock('state'):
         state = store.read('state.json')
-        state.setdefault('failed_versions', []).append(version)
-        store.write('state.json', state)
+        if version not in state.setdefault('failed_versions', []):
+            state['failed_versions'].append(version)
+            store.write('state.json', state)
 
 
 def switch_version(store, dependency, automatic=False, retry=False):
@@ -823,16 +844,9 @@ def switch_version(store, dependency, automatic=False, retry=False):
         if release['status'] != 'update_available':
             return release
         if automatic:
-            if new_major(current['current'], release['latest']):
-                return {**release, 'status': 'deferred', 'reason': 'MAJOR_VERSION_NEEDS_USER'}
-            try:
-                age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
-            except (KeyError, TypeError, ValueError, AttributeError):
-                age = -1
-            if age < TTL:
-                return {'status': 'deferred', 'reason': 'RELEASE_OBSERVATION_PERIOD'}
-            if release['latest'] in store.read('state.json').get('failed_versions', []):
-                return {'status': 'deferred', 'reason': 'VERSION_PREVIOUSLY_FAILED'}
+            blocked = auto_block(release, store.read('state.json'), current['current'])
+            if blocked:
+                return {**release, 'status': 'deferred', 'reason': blocked}
             with store.lock('state'):
                 state = store.read('state.json')
                 state['auto_attempted_at'] = time.time()
@@ -940,7 +954,7 @@ def switch_version(store, dependency, automatic=False, retry=False):
                     'live_before': live_before,
                     'customizations': 'reviewed' if review else 'no_local_differences'}
         except Exception as error:
-            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__
+            code = error_code(error)
             transaction.update(status='deferred' if code == 'DEPENDENCY_BUSY' else 'failed', error=code)
             store.write('transaction.json', transaction)
             if code != 'DEPENDENCY_BUSY':
@@ -1425,7 +1439,7 @@ def native_update(store, dependency, retry=False):
             observe(store, dependency, after)
             return result
         except BaseException as error:
-            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__
+            code = error_code(error)
             if dependency == 'agent-reach':
                 try:
                     failed = recovery / 'failed-environment'
@@ -1475,7 +1489,7 @@ def update_all(store, automatic=False, retry=False):
             results.append({'dependency': dependency, **result})
         except (MaintenanceError, OSError, ValueError) as error:
             results.append({'dependency': dependency, 'status': 'failed',
-                            'error': str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__})
+                            'error': error_code(error)})
     return {'status': 'batch', 'results': results}
 
 
@@ -1495,8 +1509,7 @@ def maintain(store, self_only=False, automatic=False, retry=False):
             own = self_update.update(source_state(store), ROOT, customization)
     except (MaintenanceError, OSError, ValueError, subprocess.SubprocessError) as error:
         own = {'dependency': 'lookup', 'status': 'failed',
-               'error': str(error) if isinstance(error, (MaintenanceError, self_update.SourceError,
-                                                         customization.ReviewError)) else type(error).__name__}
+               'error': error_code(error)}
         transaction = source_state(store).read('self-transaction.json')
         if transaction.get('status') == 'failed':
             own.update({key: transaction[key] for key in ('restored', 'current_preserved', 'recovery')
@@ -1540,13 +1553,13 @@ def inspect_all(store, force=False):
         results.append(self_update.inspect(source_state(store), ROOT, customization))
     except (OSError, ValueError, MaintenanceError, subprocess.SubprocessError) as error:
         results.append({'dependency': 'lookup', 'status': 'check_failed',
-                        'error': str(error) if isinstance(error, (self_update.SourceError, MaintenanceError)) else type(error).__name__})
+                        'error': error_code(error)})
     for dependency in UPDATE_DEPENDENCIES:
         try:
             results.append({'dependency': dependency, **check(store, dependency, force=force)})
         except (OSError, ValueError, MaintenanceError) as error:
             results.append({'dependency': dependency, 'status': 'check_failed',
-                            'error': str(error) if isinstance(error, MaintenanceError) else type(error).__name__})
+                            'error': error_code(error)})
     return {'status': 'batch', 'results': results}
 
 
@@ -1602,10 +1615,7 @@ def rollback(store):
         store.write('transaction.json', {'status': 'rolled_back', 'version': active['version'],
                                          'current': current['current']})
         observe(store, 'opencli', current)
-        with store.lock('state'):
-            state = store.read('state.json')
-            state.setdefault('failed_versions', []).append(active['version'])
-            store.write('state.json', state)
+        remember_failure(store, active['version'])
         return {'status': 'rolled_back', 'current': current['current']}
 
 
@@ -1620,7 +1630,7 @@ def adapters_command(store, action, binary=None, replace=False):
         report = adapters.fit(binary)
         hidden = adapters.shadows(binary)
         return {'status': 'ok' if report['ok'] and not hidden else 'failed',
-                'commands': len(report['commands']), 'problems': report['problems'], 'hidden_by': hidden}
+                'commands': len(report['commands']), 'problems': report['problems'], 'unsigned': report['unsigned'], 'hidden_by': hidden}
     with store.lock('maintenance', blocking=False), store.lock('usage', blocking=False):
         result = adapters.install(store, binary, replace=replace)
         if result['moved']:
@@ -1633,7 +1643,7 @@ def adapters_command(store, action, binary=None, replace=False):
         return result
 
 
-def use(store, expected, args, native=False, node=None):
+def use(store, expected, args, native=False, node=None, site=''):
     with store.lock('usage', shared=True):
         binary = resolve_opencli(store)
         if not binary or Path(binary).resolve() != Path(expected).resolve():
@@ -1650,8 +1660,6 @@ def use(store, expected, args, native=False, node=None):
             check = subprocess.run([node, selector], capture_output=True, timeout=5)
             if check.returncode or json.loads(check.stdout).get('profile') != profile:
                 raise MaintenanceError('OPENCLI_PROFILE_REJECTED')
-        # Options may precede the command and take a value, so look for the site itself.
-        site = next((arg for arg in args if arg in adapters.sites()), '')
         adapters.ensure(store, binary, site)
         if native:
             return owned_process.call([node, str(ROOT / 'scripts/opencli-dispatch.mjs'), binary, *args])
@@ -1778,6 +1786,7 @@ def main(argv=None, human=False):
         item = sub.add_parser(name)
         item.add_argument('--expected', required=True)
         item.add_argument('--node')
+        item.add_argument('--site', default='')
         item.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.action == 'update' and args.self_only and (args.dependency or args.auto or args.retry):
@@ -1812,7 +1821,7 @@ def main(argv=None, human=False):
                 os.execvp(args.binary, [args.binary, 'nodejs'])
         if args.action in ('use', 'native-use'):
             return use(store, args.expected, args.args[1:] if args.args[:1] == ['--'] else args.args,
-                       native=args.action == 'native-use', node=args.node)
+                       native=args.action == 'native-use', node=args.node, site=args.site)
         if args.action == 'resolve':
             result = {'binary': resolve_opencli(store), 'supervised': fcntl is not None}
         elif args.action == 'check':
@@ -1860,7 +1869,7 @@ def main(argv=None, human=False):
         print(human_result(result) if human else json.dumps(result, ensure_ascii=False))
         return 1 if result_failed(result) else 0
     except (MaintenanceError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError, self_update.SourceError)) else type(error).__name__
+        code = error_code(error)
         result = {'status': 'error', 'error': code}
         if args.action in ('update', 'upgrade') and args.dependency:
             result['dependency'] = args.dependency

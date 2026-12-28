@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, wraps
 from html.parser import HTMLParser
@@ -40,7 +41,7 @@ _spec.loader.exec_module(_x)
 SearchPlatform = Literal[tuple(platform_routes.SEARCH)]
 PostPlatform = Literal[tuple(platform_routes.USER_POSTS)]
 TrendPlatform = Literal[tuple(platform_routes.TRENDING)]
-TimeRange = Literal["any", "day", "week", "month", "year"]
+TimeRange = Literal[("any", *search_routes.TIME_RANGES)]
 Sort = Literal["any", "relevance", "latest", "popular"]
 ContentType = Literal["any", "video", "image", "channel", "playlist", "user"]
 WebProvider = Literal[("auto", *search_routes.KEYED_PROVIDERS, *search_routes.KEYLESS_PROVIDERS)]
@@ -64,19 +65,62 @@ SENSITIVE = re.compile(r"(?:^|[_-])(?:token|key|secret|password|cookie|session|s
 WEIXIN_SIGNED_PARAMS = frozenset({"signature", "poc_token", "exportkey", "pass_ticket"})
 FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 XHS_ID = re.compile(r"/(?:explore|discovery/item)/([a-fA-F0-9]{24})/?")
-XHS_CACHE: OrderedDict[str, tuple[float, str]] = OrderedDict()
-WEIXIN_CACHE: OrderedDict[str, tuple[float, str]] = OrderedDict()
-DOH_CACHE: OrderedDict[str, tuple[float, list[str]]] = OrderedDict()
-DOH_TTL_SECS = 60.0
 LOCK = threading.RLock()
-BROWSER_LOCK = threading.Lock()
-BROWSER_LOCK_TIMEOUT = 20.0
+
+class TTLCache(OrderedDict):
+    """Bounded entries that expire; the least recently used one goes first. Values are never None."""
+    def __init__(self, size: int, ttl: float):
+        super().__init__()
+        self.size, self.ttl = size, ttl
+
+    def put(self, key: Any, value: Any) -> None:
+        with LOCK:
+            self[key] = (time.monotonic(), value)
+            self.move_to_end(key)
+            while len(self) > self.size:
+                self.popitem(last=False)
+
+    def fresh(self, key: Any) -> Any:
+        with LOCK:
+            entry = self.get(key)
+            if entry is None or time.monotonic() - entry[0] >= self.ttl:
+                return None
+            self.move_to_end(key)
+            return entry[1]
+
+XHS_CACHE = TTLCache(100, 1800)     # note id -> signed URL
+WEIXIN_CACHE = TTLCache(100, 1800)  # bare article URL -> signed URL
+DOH_CACHE = TTLCache(64, 60)        # host -> public addresses
+READ_CACHE = TTLCache(16, 600)      # (url, lang) -> full read, for paging
+BROWSER_SLOTS = threading.BoundedSemaphore(3)
+SITE_LOCKS: dict[str, threading.Lock] = {}
+BROWSER_WAIT = 20.0
+
+class BrowserBusy(Exception):
+    pass
+
+@contextmanager
+def browser_turn(site: str):
+    """Every read has its own Space, so sites run side by side; one site gets one read at a time."""
+    deadline = time.monotonic() + BROWSER_WAIT
+    with LOCK:
+        lock = SITE_LOCKS.setdefault(site, threading.Lock())
+    if not lock.acquire(timeout=BROWSER_WAIT):
+        raise BrowserBusy
+    try:
+        if not BROWSER_SLOTS.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise BrowserBusy
+        try:
+            yield
+        finally:
+            BROWSER_SLOTS.release()
+    finally:
+        lock.release()
+
 MAX_OUTPUT = 1_000_000
 MAX_TEXT = 30_000        # characters of one text page
 MAX_FULL_TEXT = 400_000  # characters kept for paging a single body
 PAGE_ROWS = 400          # transcript, comment or field rows of one page
-READ_TTL = 600.0
-READ_CACHE: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
 KEYLESS_PROVIDERS: dict[str, tuple[str, dict[str, str], str]] = {
     "exa": ("https://mcp.exa.ai/mcp", {}, "web_search_exa"),
     "tavily": ("https://mcp.tavily.com/mcp/", {"X-Tavily-Access-Mode": "keyless"}, "tavily_search"),
@@ -154,11 +198,7 @@ def remember_xhs(u: Any) -> None:
             return
         kept = [(k,v) for k,v in pairs if k in {"xsec_token","xsec_source"}]
         target = urlunsplit(("https","www.xiaohongshu.com",p.path,urlencode(kept),""))
-        with LOCK:
-            XHS_CACHE[m.group(1).lower()] = (time.monotonic(),target)
-            XHS_CACHE.move_to_end(m.group(1).lower())
-            while len(XHS_CACHE) > 100:
-                XHS_CACHE.popitem(last=False)
+        XHS_CACHE.put(m.group(1).lower(), target)
     except ValueError:
         return
 
@@ -171,15 +211,10 @@ def remember_weixin(u: Any) -> None:
         return
     if not _is_weixin_article_url(p) or "signature" not in names:
         return
-    with LOCK:
-        WEIXIN_CACHE[safe_url(u)] = (time.monotonic(), normalize_weixin_url(u))
-        while len(WEIXIN_CACHE) > 100:
-            WEIXIN_CACHE.popitem(last=False)
+    WEIXIN_CACHE.put(safe_url(u), normalize_weixin_url(u))
 
 def weixin_target(url: str) -> str:
-    with LOCK:
-        entry = WEIXIN_CACHE.get(safe_url(url))
-    return entry[1] if entry and time.monotonic() - entry[0] < 1800 else url
+    return WEIXIN_CACHE.fresh(safe_url(url)) or url
 
 def xhs_target(url: str) -> str:
     p = parse_url(url)
@@ -187,11 +222,10 @@ def xhs_target(url: str) -> str:
     if p.hostname not in {"www.xiaohongshu.com","xiaohongshu.com"} or not m:
         raise ValueError("INVALID_XIAOHONGSHU_URL")
     remember_xhs(url)
-    with LOCK:
-        entry = XHS_CACHE.get(m.group(1).lower())
-        if entry and time.monotonic() - entry[0] < 1800:
-            return entry[1]
-    raise ValueError("XIAOHONGSHU_ACCESS_URL_REQUIRED")
+    signed = XHS_CACHE.fresh(m.group(1).lower())
+    if signed is None:
+        raise ValueError("XIAOHONGSHU_ACCESS_URL_REQUIRED")
+    return signed
 
 def sanitize(v: Any, key: str = "", depth: int = 0, *, cap: int = MAX_TEXT, rows: int = 100) -> Any:
     if depth > 5:
@@ -272,12 +306,11 @@ def read_x_post(url: str) -> dict[str, Any]:
     target = _x.post_id(url)
     if target is None:
         return _x.failure("INVALID_X_POST_URL")
-    if not BROWSER_LOCK.acquire(timeout=BROWSER_LOCK_TIMEOUT):
-        return _x.failure("BROWSER_BUSY", target)
     try:
-        return _x.read_x_post(url)
-    finally:
-        BROWSER_LOCK.release()
+        with browser_turn("twitter"):
+            return _x.read_x_post(url)
+    except BrowserBusy:
+        return _x.failure("BROWSER_BUSY", target)
 
 def opencli(site: str, action: str, args: list[str], *, limit: int | None = None,
             as_record: bool = False, full: bool = False) -> dict[str, Any]:
@@ -287,14 +320,9 @@ def opencli(site: str, action: str, args: list[str], *, limit: int | None = None
         return fail(source,"ACTION_NOT_ALLOWED")
     window = ["--window", "background"] if route_.browser else []
     try:
-        if route_.browser and not BROWSER_LOCK.acquire(timeout=BROWSER_LOCK_TIMEOUT):
-            return fail(source,"BROWSER_BUSY")
-        try:
+        with browser_turn(site) if route_.browser else nullcontext():
             rc,out,err = execute(["node",str(ROOT/"opencli-run.mjs"),site,action,*args,*window,"-f","json"],
                                  x_read=route_.browser)
-        finally:
-            if route_.browser:
-                BROWSER_LOCK.release()
         try:
             p = json.loads(out)
         except (ValueError,RecursionError):
@@ -342,13 +370,6 @@ def opencli(site: str, action: str, args: list[str], *, limit: int | None = None
             elif limit is not None and len(data)<limit:
                 # Adapters stop paging silently on an upstream error, so a short list is not "all".
                 missing.append("fewer_rows_than_requested")
-        if site=="douyin":
-            # The adapter may emit zero placeholders for unavailable counters.
-            for row in data if isinstance(data,list) else [data]:
-                if isinstance(row,dict):
-                    for k in ("plays","likes","comments","shares","digg","comment","collect","share"):
-                        if type(row.get(k)) is int and row[k]==0:
-                            row[k]=None
         clean=sanitize(data, cap=MAX_FULL_TEXT if full else MAX_TEXT, rows=len(data) if full else 100)
         if (site, action) == ("douyin", "lookup-read") and isinstance(data, list):
             # A detail response carries one lossless Markdown field. No list/metadata
@@ -365,6 +386,8 @@ def opencli(site: str, action: str, args: list[str], *, limit: int | None = None
         if isinstance(clean,list): extra["returned_rows"]=len(clean)
         out = result(source,clean,missing_fields=missing,**extra)
         return out if full else bounded(out)  # read_url bounds each page itself
+    except BrowserBusy:
+        return fail(source,"BROWSER_BUSY")
     except subprocess.TimeoutExpired:
         return fail(source,"OUTCOME_UNKNOWN")
     except (ValueError,OSError) as e:
@@ -424,12 +447,9 @@ def public_addresses(host: str) -> list[str]:
     return addresses
 
 def public_doh(host: str) -> list[str]:
-    now = time.monotonic()
-    with LOCK:
-        cached = DOH_CACHE.get(host)
-        if cached and now - cached[0] < DOH_TTL_SECS:
-            DOH_CACHE.move_to_end(host)
-            return list(cached[1])
+    cached = DOH_CACHE.fresh(host)
+    if cached:
+        return list(cached)
     # Fixed DNS resolver, public address pinned and TLS hostname verified;
     # no system resolver recursion, HTTP redirect, or proxy-provided Fake-IP.
     conn=PinnedHTTPS("cloudflare-dns.com","1.1.1.1",6)
@@ -441,11 +461,7 @@ def public_doh(host: str) -> list[str]:
         if data.get("Status")!=0: raise ValueError("PUBLIC_DNS_UNAVAILABLE")
         ips = list(dict.fromkeys(a["data"] for a in data.get("Answer",[]) if a.get("type")==1))
         if ips:
-            with LOCK:
-                DOH_CACHE[host] = (time.monotonic(), ips)
-                DOH_CACHE.move_to_end(host)
-                while len(DOH_CACHE) > 64:
-                    DOH_CACHE.popitem(last=False)
+            DOH_CACHE.put(host, ips)
         return ips
     except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError):
         raise ValueError("PUBLIC_DNS_UNAVAILABLE") from None
@@ -867,10 +883,9 @@ def read_url(url: str, douyin_discover: bool = False, offset: int = 0, lang: str
     key = (url, lang)
     if offset:
         # Continuations reuse the first read, so pages stay consistent and the site is not hit again.
-        with LOCK:
-            cached = READ_CACHE.get(key)
-        if cached and time.monotonic() - cached[0] < READ_TTL:
-            return bounded(paginate(cached[1], offset))
+        cached = READ_CACHE.fresh(key)
+        if cached:
+            return bounded(paginate(cached, offset))
     routed = _route_or_fail(url)
     if isinstance(routed, dict):
         return routed
@@ -879,11 +894,7 @@ def read_url(url: str, douyin_discover: bool = False, offset: int = 0, lang: str
         return out
     page = paginate(out, offset)
     if "next_offset" in page:
-        with LOCK:
-            READ_CACHE[key] = (time.monotonic(), out)
-            READ_CACHE.move_to_end(key)
-            while len(READ_CACHE) > 16:
-                READ_CACHE.popitem(last=False)
+        READ_CACHE.put(key, out)
     return bounded(page)
 
 def read_comments(url: str, limit: int = 5, include_replies: bool = False) -> dict[str,Any]:
@@ -1044,6 +1055,16 @@ def _status_line(stderr: bytes) -> dict[str, Any]:
             return status
     return {}
 
+def reported_code(status: Any) -> str | None:
+    """Only a bare error code is kept; upstream messages are never returned."""
+    error = status.get("error") if isinstance(status, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else None
+
+def search_row(item: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return sanitize({"title": item.get("title"), "url": item.get("url"), "author": item.get("author"),
+                     "published_at": item.get("published_at"), "summary": item.get("snippet"), **extra})
+
 def keyed_search(provider: str, query: str, limit: int, extra: tuple[str, ...] = ()) -> tuple[list[dict[str, Any]] | None, str]:
     """Run one free-quota provider through web-search.py (QuotaGuard enforced). Returns (rows, code)."""
     try:
@@ -1058,9 +1079,7 @@ def keyed_search(provider: str, query: str, limit: int, extra: tuple[str, ...] =
         return None, "EXECUTION_FAILED"
     status = _status_line(err)
     if rc not in (0, 3) or status.get("status") == "error":
-        code = (status.get("error") or {}).get("code") if isinstance(status.get("error"), dict) else None
-        # Only a bare error code is kept; upstream messages are never returned.
-        return None, code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else "UPSTREAM_ERROR"
+        return None, reported_code(status) or "UPSTREAM_ERROR"
     if status.get("status") == "empty" or not out.strip():
         return None, "EMPTY_RESULT"
     try:
@@ -1075,8 +1094,7 @@ def keyed_search(provider: str, query: str, limit: int, extra: tuple[str, ...] =
     for item in payload["results"]:
         if not isinstance(item, dict):
             continue
-        row = sanitize({"title": item.get("title"), "url": item.get("url"), "author": item.get("author"),
-                        "published_at": item.get("published_at"), "summary": item.get("snippet")})
+        row = search_row(item)
         if isinstance(row.get("url"), str) or isinstance(row.get("summary"), str) and row["summary"].strip():
             rows.append(row)
     return (rows[:limit], "OK") if rows else (None, "NO_VERIFIABLE_CONTENT")
@@ -1145,16 +1163,13 @@ def multi_search(query: str, limit: int, region: str) -> dict[str, Any]:
         return fail(source, "INVALID_RESPONSE")
     channels = []
     for c in payload.get("channels") or _status_line(err).get("channels") or []:
-        code = (c.get("error") or {}).get("code") if isinstance(c.get("error"), dict) else None
+        code = reported_code(c)
         channels.append({"provider": c.get("provider"), "status": c.get("status"), "count": c.get("count"),
-                         **({"error": code} if isinstance(code, str) and ERROR_CODE.fullmatch(code) else {})})
-    rows = [sanitize({"title": r.get("title"), "url": r.get("url"), "author": r.get("author"),
-                      "published_at": r.get("published_at"), "summary": r.get("snippet"), "sources": r.get("sources")})
-            for r in payload.get("results") or [] if isinstance(r, dict)]
+                         **({"error": code} if code else {})})
+    rows = [search_row(r, sources=r.get("sources")) for r in payload.get("results") or [] if isinstance(r, dict)]
     rows = [r for r in rows if r.get("url")]
     if not rows:
-        code = (_status_line(err).get("error") or {}).get("code") if rc else None
-        code = code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else "EXECUTION_FAILED" if rc else "NO_VERIFIABLE_CONTENT"
+        code = reported_code(_status_line(err)) or "EXECUTION_FAILED" if rc else "NO_VERIFIABLE_CONTENT"
         return {**fail(source, code), "channels": channels}
     return bounded(result(source, rows, missing_fields=["search_snippets_not_full_content"], region=region,
                           returned_rows=len(rows), channels=channels))
@@ -1276,8 +1291,7 @@ def get_docs(query: str, library: str = "", version: str = "", language: str = "
         try: status=json.loads(err.decode().splitlines()[-1])
         except (ValueError,IndexError): status=None
         if rc not in (0,3):
-            code=(status.get("error") or {}).get("code") if isinstance(status,dict) and isinstance(status.get("error"),dict) else None
-            return fail("context7",code if isinstance(code,str) and ERROR_CODE.fullmatch(code) else classify({},err))
+            return fail("context7",reported_code(status) or classify({},err))
         if not isinstance(status,dict): return fail("context7","INVALID_RESPONSE")
         if status.get("status") not in {"ok","partial"}: return fail("context7","NO_VERIFIABLE_CONTENT")
         content=out.decode(errors="replace").strip()
@@ -1325,7 +1339,9 @@ NEXT_STEPS = {
     "RATE_LIMITED": "Wait at least 15 minutes before using this source again; use another source meanwhile.",
     "RATE_LIMIT": "Wait before using this source again; use another source meanwhile.",
     "BROWSER_CONNECT": "The browser bridge on the user's computer is offline. Ask the user to open ego-lite; web search still works.",
-    "BROWSER_BUSY": "Another browser read is running. Retry once after a few seconds.",
+    "EGO_SPACE_UNAVAILABLE": "ego-lite could not open a page on the user's computer. Ask the user to open ego-lite, then retry once; web search still works.",
+    "EGO_COOKIE_READ_BLOCKED": "The user is still signed in; do not ask them to sign in again. This action copies cookies out of the browser, which ego-lite refuses. Use another action or source and report it.",
+    "BROWSER_BUSY": "Another read of this site, or several other sites, is running. Retry once after a few seconds.",
     "OUTCOME_UNKNOWN": "The request may still have run. Do not repeat it at once; narrow it or use another source.",
     "UNSUPPORTED_FILTER": "Drop the filter or choose one listed in supported, and tell the user what was not applied.",
     "NOT_FOUND": "The item may be deleted, private or renamed. Check the link before trying again.",

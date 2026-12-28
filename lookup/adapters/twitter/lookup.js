@@ -108,6 +108,14 @@ extend('twitter/list-members', { session });
 extend('twitter/lists', { session });
 extend('twitter/profile', { session });
 extend('twitter/trending', { session });
+// Writes: only the token changes hands. What is written, and whether, stays with the stock command.
+extend('twitter/follow-batch', { session });
+extend('twitter/list-add', { session });
+extend('twitter/list-add-batch', { session });
+extend('twitter/list-create', { session });
+extend('twitter/list-delete', { session });
+extend('twitter/list-remove', { session });
+extend('twitter/list-remove-batch', { session });
 
 // A single post's images are listed at reduced size; ask for the original upload.
 extend('twitter/download', {

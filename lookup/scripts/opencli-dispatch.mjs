@@ -1,12 +1,12 @@
 // Fixed worker launched under upstream.py's shared usage lock: gives a site action its
 // own ego TaskSpace, then returns OpenCLI's output and exit code unchanged.
 import {spawn} from 'node:child_process';
-import {lookupOptions, project} from './opencli-options.mjs';
+import {commandOf, lookupOptions, project} from './opencli-options.mjs';
 import {openSpaceEndpoint, usesSpace} from './opencli-space.mjs';
 
 const [binary, ...input] = process.argv.slice(2);
 const report = value => console.error(JSON.stringify(value));
-let space, child, stopped;
+let space, child, stopped, command = [];
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { stopped = signal; child?.kill(signal); });
 
 try {
@@ -18,7 +18,7 @@ try {
     else if (/^(?:-f|--format)=/.test(args[i])) format = args[i].slice(args[i].indexOf('=') + 1);
   }
   if (fields && format !== 'json') throw Object.assign(new Error('Field selection requires JSON output'), {code: 'LOOKUP_FIELDS'});
-  const command = args.filter((arg, i) => arg !== '--profile' && !arg.startsWith('--profile=') && args[i - 1] !== '--profile');
+  command = commandOf(args);
   const env = {...process.env};
   if (usesSpace(command)) {
     space = await openSpaceEndpoint(binary, 'lookup ' + command.slice(0, 2).join(' '));
@@ -50,5 +50,7 @@ try {
   if (receipt?.status === 'unavailable') report({error: {code: 'EGO_SPACE_UNAVAILABLE', message: receipt.message}, outcome_unknown: false, retryable: false});
   else if (receipt && !['closed', 'not_used'].includes(receipt.status)) report({warning: {code: 'EGO_SPACE_NOT_CLOSED', status: receipt.status, message: receipt.message}, recovery: receipt.recovery});
   if (receipt?.cookieReadBlocked && process.exitCode) report({error: {code: 'EGO_COOKIE_READ_BLOCKED',
-    message: 'This adapter copies cookies out of the browser, which ego blocks. The page itself is still signed in; change the adapter to let the page send the request.'}, retryable: false});
+    message: 'This command copies cookies out of the browser, which ego blocks. The page itself is still signed in, so signing in again does not help. '
+      + (['whoami', 'login'].includes(command[1]) ? `Use \`auth status --site ${command[0]}\` to check the account, or ego-login.mjs to sign in.`
+        : 'Its adapter has to let the page send the request.')}, retryable: false});
 }

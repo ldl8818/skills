@@ -109,4 +109,12 @@ extend('youtube/transcript', {
     }],
 });
 
-extend('youtube/search', { session: 'youtube' });
+const session = 'youtube';
+extend('youtube/history', { session });
+extend('youtube/search', { session });
+// Writes: only the token changes hands. What is written, and whether, stays with the stock command.
+extend('youtube/comment', { session });
+extend('youtube/like', { session });
+extend('youtube/subscribe', { session });
+extend('youtube/unlike', { session });
+extend('youtube/unsubscribe', { session });

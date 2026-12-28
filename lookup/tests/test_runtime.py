@@ -153,6 +153,18 @@ class RunnerTests(Fixture):
                 self.assertEqual(code,0,err)
                 self.assertTrue((self.home/'.opencli/clis/bilibili/lookup.js').is_file())
 
+    def test_a_site_name_inside_the_arguments_does_not_involve_that_site(self):
+        code,out,err=self.run_cmd(self.command+['example','search','bilibili'])
+        self.assertEqual(code,0,err)
+        self.assertFalse((self.home/'.opencli/clis').exists())
+
+    def test_a_leading_separator_never_skips_the_space(self):
+        for command in (['example','read'],['--','example','read'],['--profile','fixture-context','--','example','read']):
+            with self.subTest(command=command):
+                code,out,err=self.run_cmd(self.command+command,FAKE_PROFILE='1')
+                self.assertEqual(code,0,err)
+                self.assertTrue((json.loads(out)['endpoint'] or '').startswith('ws+unix://'), out)
+
     def test_projection_and_unknown_fields_preserve_actual_result(self):
         args=['example','read','-f','json','--lookup-fields','text']
         code,out,err=self.run_cmd(self.command+args)

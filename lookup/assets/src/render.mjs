@@ -4,11 +4,12 @@
 // tests/test_diagrams.py fails when either changes without a new render.
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {crc32} from 'node:zlib';
+import {isMain} from '../../scripts/cli-entry.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = join(here, '../..');
@@ -61,7 +62,7 @@ export default async function render(task) {
   return {version, rendered: done};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const area = mkdtempSync(join(tmpdir(), 'lookup-diagram-lease-'));
   const lease = join(area, 'lease.json');
   const {stdout: output} = spawnSync(process.execPath, [join(root, 'scripts/ego-run.mjs'), 'run', lease, 'lookup diagrams', fileURLToPath(import.meta.url)],

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // Open a sign-in page in its own ego TaskSpace and hand it to the user. Never reads the page.
 import {spawnSync} from 'node:child_process';
-import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {realpathSync} from 'node:fs';
+import {isMain} from './cli-entry.mjs';
 import {egoBinary} from './opencli-space.mjs';
 import {egoCommand} from './upstream-client.mjs';
 
@@ -20,7 +18,7 @@ export async function openForUser(url, name, {createTaskSpace}) {
   return {ok: true, space: name};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [url, label = 'sign in'] = process.argv.slice(2);
   if (!URL.canParse(url ?? '') || new URL(url).protocol !== 'https:') {
     console.log(JSON.stringify({ok: false, error: {code: 'LOGIN_URL_INVALID'}})); process.exit(2);

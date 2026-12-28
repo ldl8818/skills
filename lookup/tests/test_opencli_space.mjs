@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {join} from 'node:path';
 import {EventEmitter} from 'node:events';
+import {commandOf} from '../scripts/opencli-options.mjs';
 import {usesSpace, relay, openSpaceEndpoint, sweep} from '../scripts/opencli-space.mjs';
 
 // Synthetic ego and OpenCLI: no browser, network, account or installed package.
@@ -30,6 +31,7 @@ const ego = join(area, 'ego');
 write(ego, `#!${process.execPath}
 import fs from 'node:fs';
 const log = x => fs.appendFileSync(${JSON.stringify(spaceLog)}, x + '\\n');
+if (process.env.FAKE_EGO === 'slow') await new Promise(resolve => setTimeout(resolve, 15000));
 if (process.env.FAKE_EGO === 'down') { console.error('ego lite is not running'); process.exit(1); }
 const spaces = [{id: 1, name: 'mine', createdBy: 'user', ownership: 'user'}];
 globalThis.listTaskSpaces = async () => spaces.map(x => ({...x}));
@@ -65,6 +67,10 @@ test('site actions use a Space; extension management does not', () => {
   for (const args of [['twitter', 'search'], ['youtube', 'search'], ['newsite', 'read']]) assert.equal(usesSpace(args), true);
   for (const args of [['doctor'], ['browser', 'tab', 'new'], ['auth', 'status'], ['--version'], []]) assert.equal(usesSpace(args), false);
 });
+test('the command is found behind the global options OpenCLI accepts', () => {
+  for (const before of [[], ['--profile', 'x'], ['--profile=x'], ['--'], ['--profile', 'x', '--']])
+    assert.deepEqual(commandOf([...before, 'twitter', 'search', 'q']), ['twitter', 'search', 'q']);
+});
 test('an action that never opens a page creates no Space', async () => {
   const space = await openSpaceEndpoint(binary, 'api only');
   assert.deepEqual(await space.close(), {status: 'not_used'});
@@ -96,6 +102,17 @@ test('ego being unavailable fails fast with its own message and no other browser
     assert.ok(Date.now() - started < 5000); assert.equal(fs.existsSync(rootOf(space)), false);
   } finally { delete process.env.FAKE_EGO; }
 });
+test('a slow ego is reported before OpenCLI gives up waiting by itself', async () => {
+  Object.assign(process.env, {FAKE_EGO: 'slow', OPENCLI_BROWSER_CONNECT_TIMEOUT: '4'});
+  try {
+    const space = await openSpaceEndpoint(binary, 'slow'), started = Date.now();
+    assert.deepEqual(await call(space.endpoint, 'Page.enable'), []);
+    assert.ok(Date.now() - started < 4000);
+    process.kill(-space.pid(), 'SIGKILL'); // The synthetic ego would only sleep on.
+    const receipt = await space.close();
+    assert.equal(receipt.status, 'unavailable'); assert.match(receipt.message, /did not open/);
+  } finally { delete process.env.FAKE_EGO; delete process.env.OPENCLI_BROWSER_CONNECT_TIMEOUT; }
+});
 test('events reach the client before the result of the command that caused them', async () => {
   const socket = new EventEmitter(), sent = [], queue = [];
   socket.send = m => sent.push(JSON.parse(m));
@@ -105,6 +122,20 @@ test('events reach the client before the result of the command that caused them'
   while (!sent.some(m => m.id)) await new Promise(resolve => setTimeout(resolve, 5));
   socket.emit('close'); await running;
   assert.deepEqual(sent.map(m => m.method ?? m.id), ['Page.loadEventFired', 7]);
+});
+
+test('results waiting together share one event read, still after their events', async () => {
+  const socket = new EventEmitter(), sent = [], queue = [];
+  let reads = 0;
+  socket.send = m => sent.push(JSON.parse(m));
+  const page = {events: async () => { reads++; await new Promise(resolve => setTimeout(resolve, 2)); return queue.splice(0); },
+    cdp: async method => { queue.push({method, params: {}}); return {}; }};
+  const running = relay(socket, page, {});
+  for (let id = 1; id <= 50; id++) socket.emit('message', JSON.stringify({id, method: `Event.${id}`}));
+  while (sent.filter(m => m.id).length < 50) await new Promise(resolve => setTimeout(resolve, 1));
+  socket.emit('close'); await running;
+  for (let id = 1; id <= 50; id++) assert.ok(sent.findIndex(m => m.method === `Event.${id}`) < sent.findIndex(m => m.id === id));
+  assert.ok(reads < 10, `${reads} event reads`);
 });
 
 test('stale directories are cleared unless a lease may still own an open Space', () => {

@@ -111,7 +111,7 @@ class DeployTests(AdapterCase):
 
 class FitTests(AdapterCase):
     def test_matching_release_passes_without_touching_the_user_directory(self):
-        self.assertEqual(adapters.fit(self.binary), {'ok': True, 'commands': ['demo/read'], 'problems': []})
+        self.assertEqual(adapters.fit(self.binary), {'ok': True, 'commands': ['demo/read'], 'problems': [], 'unsigned': []})
         self.assertEqual(list(self.live.iterdir()), [])
 
     def test_changed_or_repeated_passage_names_the_command(self):
@@ -147,6 +147,13 @@ class LiveTests(AdapterCase):
             self.assertTrue(result['problem'])
 
 
+    def test_a_live_case_that_hangs_or_cannot_start_is_a_failed_case_not_an_exception(self):
+        slow = self.write(self.base / 'slow.mjs', 'setTimeout(() => {}, 20000);')
+        self.assertEqual(adapters.live_case('x-search', slow, timeout=0.5)['problem'], 'TimeoutExpired')
+        with patch.object(adapters.subprocess, 'run', side_effect=FileNotFoundError):
+            self.assertFalse(adapters.live_case('x-search')['ok'])
+
+
 class UpdateGateTests(test_upstream.UpdateTests):
     """The update lifecycle with real gate results instead of the permissive stubs."""
 
@@ -156,15 +163,12 @@ class UpdateGateTests(test_upstream.UpdateTests):
              patch.object(upstream, 'live_requests', side_effect=live_requests):
             return upstream.update(self.store, 'opencli')
 
-    def test_dispatch_checks_adapters_wherever_the_options_stand(self):
-        for args, site in ((['twitter', 'search', 'x'], 'twitter'),
-                           (['--profile', 'fixture', 'twitter', 'search', 'x'], 'twitter'),
-                           (['--lookup-engine', 'auto', 'xiaohongshu', 'note', 'x'], 'xiaohongshu'),
-                           (['--profile=fixture', '-f', 'json', 'youtube', 'search', 'x'], 'youtube'),
-                           (['hackernews', 'top'], '')):
+    def test_dispatch_checks_the_adapters_of_the_site_the_runner_names(self):
+        for args, site in ((['--profile', 'fixture', 'twitter', 'search', 'x'], 'twitter'),
+                           (['hackernews', 'search', 'youtube'], 'hackernews'), (['doctor'], '')):
             with self.subTest(args=args), patch.object(adapters, 'ensure') as ensure, \
                  patch.object(upstream.owned_process, 'call', return_value=0):
-                self.assertEqual(upstream.use(self.store, str(self.baseline), args), 0)
+                self.assertEqual(upstream.use(self.store, str(self.baseline), args, site=site), 0)
                 self.assertEqual(ensure.call_args.args[2], site)
 
     def test_changed_stock_script_keeps_the_current_version_and_lists_the_commands(self):
@@ -187,7 +191,7 @@ class UpdateGateTests(test_upstream.UpdateTests):
         self.assertEqual(asked, [None, ['x'], ['x']], 'one retry, and only for requests that worked before')
         self.assertEqual(result['rollback']['status'], 'rolled_back')
         self.assertEqual(Path(upstream.resolve_opencli(self.store)), self.baseline)
-        self.assertIn('2.0.3', self.store.read('state.json')['failed_versions'])
+        self.assertEqual(self.store.read('state.json')['failed_versions'], ['2.0.3'], 'recorded once')
 
     def test_a_site_that_was_already_down_or_recovers_does_not_block(self):
         answers = [{'x': {'ok': True}, 'down': {'ok': False}}, {'x': {'ok': False}}, {'x': {'ok': True}}]

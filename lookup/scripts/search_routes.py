@@ -67,6 +67,10 @@ def describe(region: str) -> str:
 TIME_RANGES: dict[str, int] = {"day": 1, "week": 7, "month": 30, "year": 365}
 
 
+def since_date(time_range: str, now: datetime | None = None) -> str:
+    return f"{(now or datetime.now(timezone.utc)) - timedelta(days=TIME_RANGES[time_range]):%Y-%m-%d}"
+
+
 def filter_args(provider: str, time_range: str = "any", include: tuple[str, ...] = (),
                 exclude: tuple[str, ...] = (), now: datetime | None = None) -> tuple[list[str], str] | None:
     """web-search.py arguments and query suffix for a filter; None when the provider cannot honour it."""
@@ -90,8 +94,7 @@ def filter_args(provider: str, time_range: str = "any", include: tuple[str, ...]
         if len(include) > 1 or exclude:
             return None
         if timed:
-            since = (now or datetime.now(timezone.utc)) - timedelta(days=TIME_RANGES[time_range])
-            args += ["--published-after", f"{since:%Y-%m-%d}"]
+            args += ["--published-after", since_date(time_range, now)]
         if include:
             args += ["--site", include[0]]
     elif provider in ("ddg", "bing"):

@@ -362,6 +362,17 @@ class OpenCLIMergeTests(unittest.TestCase):
             with self.assertRaisesRegex(upstream.MaintenanceError, 'ADAPTER_IMPORT_MISSING'):
                 upstream.override_output(merged, source, self.base/'live')
 
+    def test_a_redeployed_lookup_adapter_is_not_a_customization_change(self):
+        write(self.home/'.opencli/clis', 'sample/read.js', 'custom adapter\n')
+        write(self.new, 'clis/sample/read.js', 'new upstream adapter\n')
+        deployed = write(self.home/'.opencli/clis', upstream.adapters.owned()[0], 'first\n')
+        self.assertEqual(upstream.update(self.store, 'opencli')['status'], 'manual_review')
+        deployed.write_text('second\n')
+        self.seal('clis', 'sample/read.js', 'preserved', 'custom adapter\n')
+        write(self.home/'.opencli/clis', 'sample/read.js', 'later user change\n')
+        with self.assertRaisesRegex(review.ReviewError, 'CHANGED_DURING_REVIEW'):
+            self.seal('clis', 'sample/read.js', 'preserved', 'custom adapter\n')
+
     def test_concurrent_customization_change_rejects_activation(self):
         write(self.local, 'feature.py', 'custom\n')
         upstream.update(self.store, 'opencli')

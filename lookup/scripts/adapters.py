@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'adapters'
@@ -45,10 +44,8 @@ def live_directory(home=None):
     return Path(home or Path.home()) / '.opencli/clis'
 
 
-def fingerprint(directory, names=None):
-    directory = Path(directory)
-    names = names if names is not None else sorted(
-        path.relative_to(directory).as_posix() for path in directory.rglob('*.js')) if directory.is_dir() else []
+def fingerprint(directory):
+    names = sorted(path.relative_to(directory).as_posix() for path in directory.rglob('*.js'))
     state = [(name, hashlib.sha256((directory / name).read_bytes()).hexdigest() if (directory / name).is_file() else None)
              for name in names]
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
@@ -99,16 +96,29 @@ def replace_shadows(binary, backup, home=None):
     return moved
 
 
+def side_by_side(work, items, workers):
+    # Imported here: every lookup command loads this module, few need a pool.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(work, items))
+
+
+def load_problem(stderr):
+    """OpenCLI only warns when a local adapter cannot load, then silently runs the built-in one."""
+    return next((line.split('Failed to load module', 1)[1].strip() for line in (stderr or '').splitlines()
+                 if 'Failed to load module' in line), None)
+
+
 def active(binary, home=None):
-    """Every extended command must be ours; OpenCLI only warns when a file fails to load."""
+    """Every extended command must be ours."""
     env = dict(os.environ, CI='1', **({'HOME': str(home)} if home else {}))
-    ours = set()
-    for site in sorted({name.split('/')[0] for name in commands()}):
+
+    def registered(site):
         result = subprocess.run([str(binary), 'list', '--site', site, '--limit', '100', '-f', 'json'],
                                 env=env, text=True, capture_output=True, timeout=30)
-        broken = [line for line in result.stderr.splitlines() if 'Failed to load module' in line]
-        if broken:
-            raise AdapterError('ADAPTER_LOAD_FAILED:' + broken[0].split('Failed to load module', 1)[1].strip())
+        broken = load_problem(result.stderr)
+        if broken is not None:
+            raise AdapterError('ADAPTER_LOAD_FAILED:' + broken)
         try:
             page = json.loads(result.stdout)['data']
             rows, more = page['commands'], page.get('nextOffset')
@@ -116,16 +126,18 @@ def active(binary, home=None):
             raise AdapterError('ADAPTER_REGISTRY_UNAVAILABLE:' + site) from error
         if more is not None:
             raise AdapterError('ADAPTER_REGISTRY_INCOMPLETE:' + site)
-        ours |= {row['command'].replace(' ', '/') for row in rows if row.get('description', '').endswith(MARK)}
-    missing = sorted(set(commands()) - ours)
+        return {row['command'].replace(' ', '/') for row in rows if row.get('description', '').endswith(MARK)}
+    extended = commands()
+    names = sorted({name.split('/')[0] for name in extended})
+    missing = sorted(set(extended).difference(*side_by_side(registered, names, 5)))
     if missing:
         raise AdapterError('ADAPTER_NOT_ACTIVE:' + ','.join(missing))
-    return commands()
+    return extended
 
 
-def fit(binary, node=None):
+def fit(binary):
     """Compare the script passages our adapters change with this OpenCLI's own files, offline."""
-    node = node or shutil.which('node')
+    node = shutil.which('node')
     if not node:
         raise AdapterError('NODE_UNAVAILABLE')
     package = package_root(binary)
@@ -147,43 +159,31 @@ def fit(binary, node=None):
     return report
 
 
+def deployed_state(binary):
+    return {'binary': str(Path(binary).resolve()), 'source': fingerprint(SOURCE), 'live': fingerprint(live_directory())}
+
+
 def ensure(store, binary, site):
     """Before a command of an extended site: current files deployed, loaded and not hidden."""
-    if site not in sites():
-        return
-    live = live_directory()
-    state = {'binary': str(Path(binary).resolve()), 'source': fingerprint(SOURCE, owned()), 'live': fingerprint(live)}
-    if store.read(RECEIPT).get('state') == state:
-        return
-    install(store, binary)
+    if site in sites() and store.read(RECEIPT).get('state') != deployed_state(binary):
+        install(store, binary)
 
 
 def install(store, binary, replace=False):
-    with adapters_lock(store):
-        backup = None
-        if replace and shadows(binary):
+    with store.lock('adapters'):
+        backup, moved, hidden = None, [], shadows(binary)
+        if replace and hidden:
             backup = Path(tempfile.mkdtemp(prefix='replaced-adapters-', dir=store.root))
             moved = replace_shadows(binary, backup)
-        else:
-            moved = []
-        hidden = shadows(binary)
+            hidden = shadows(binary)
         if hidden:
             raise AdapterError('STOCK_COPIES_HIDE_ADAPTERS: run `python3 scripts/upstream.py adapters install --replace` '
                                'to move them to a backup: ' + ', '.join(hidden))
         names = deploy(previous=store.read(RECEIPT).get('files', []))
         extended = active(binary)
-        store.write(RECEIPT, {'files': names, 'state': {
-            'binary': str(Path(binary).resolve()), 'source': fingerprint(SOURCE, names),
-            'live': fingerprint(live_directory())}})
+        store.write(RECEIPT, {'files': names, 'state': deployed_state(binary)})
         return {'status': 'installed', 'commands': len(extended), 'moved': moved,
                 'backup': str(backup) if backup else None}
-
-
-def adapters_lock(store):
-    path = store.root / 'adapters.lock'
-    if not path.exists():
-        path.touch(mode=0o600)
-    return store.lock('adapters')
 
 
 # One read-only request per kind of customization. `field` must hold a value in some row.
@@ -197,18 +197,21 @@ LIVE = {
 }
 
 
-def live_case(name, runner=None):
+def live_case(name, runner=None, timeout=100):
+    """Never raises: an update must be able to roll back whatever happens here."""
     args, field = LIVE[name]
     started = time.monotonic()
-    result = subprocess.run([shutil.which('node') or 'node', str(runner or ROOT / 'scripts/opencli-run.mjs'), *args, '-f', 'json'],
-                            env=dict(os.environ, CI='1'), text=True, capture_output=True, timeout=100)
     try:
+        result = subprocess.run([shutil.which('node') or 'node', str(runner or ROOT / 'scripts/opencli-run.mjs'), *args, '-f', 'json'],
+                                env=dict(os.environ, CI='1'), text=True, capture_output=True, timeout=timeout)
         response = json.loads(result.stdout[result.stdout.index('{'):])
         rows = response.get('data') if response.get('ok') else None
         ok = isinstance(rows, list) and any(row.get(field) not in (None, '') for row in rows)
         problem = '' if ok else str(response.get('error') or f'no {field}')[:300]
     except ValueError:
         ok, problem = False, (result.stderr.strip() or 'no output')[-300:]
+    except (OSError, subprocess.SubprocessError) as error:
+        ok, problem = False, type(error).__name__
     return {'ok': ok, 'seconds': round(time.monotonic() - started, 1), **({} if ok else {'problem': problem})}
 
 
@@ -220,5 +223,4 @@ def live(names=None):
 
     def group(items):
         return {name: live_case(name) for name in items}
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        return {name: value for result in pool.map(group, groups.values()) for name, value in result.items()}
+    return {name: value for result in side_by_side(group, groups.values(), 3) for name, value in result.items()}

@@ -45,6 +45,8 @@ export function sweep(parent = '/tmp', olderThan = Date.now() - 2 * 3600 * 1000)
 
 // Private 0700 directory and Unix sockets: no debugging port is ever opened.
 export function openSpaceEndpoint(binary, label) {
+  // OpenCLI stops waiting at its own limit; ego's reason must be known before that.
+  const startMs = Math.max(1000, Math.min(START_MS, (Number(process.env.OPENCLI_BROWSER_CONNECT_TIMEOUT) || 45) * 1000 - 3000));
   sweep();
   const root = mkdtempSync('/tmp/lookup-space-');
   const publicSocket = join(root, 'cli'), innerSocket = join(root, 'ego'), receiptPath = join(root, 'receipt.json');
@@ -61,7 +63,7 @@ await m.serveInEgo(${JSON.stringify(request)}, {taskSpace, listTaskSpaces});`;
     ego.stdin.on('error', () => {});
     ego.stdin.end(script);
     let ended = false; egoClosed.then(() => { ended = true; });
-    for (const deadline = Date.now() + START_MS; !existsSync(innerSocket); await sleep(20)) {
+    for (const deadline = Date.now() + startMs; !existsSync(innerSocket); await sleep(20)) {
       if (ended || Date.now() > deadline) throw new Error(output.trim().split('\n')[0] || 'ego did not open a TaskSpace');
     }
   };
@@ -82,6 +84,7 @@ await m.serveInEgo(${JSON.stringify(request)}, {taskSpace, listTaskSpaces});`;
       chmodSync(publicSocket, 0o600);
       resolve({
         endpoint: `ws+unix://${publicSocket}:/page`,
+        pid: () => ego?.pid,
         async close() {
           server.close();
           if (!ego) { rmSync(root, {recursive: true, force: true}); return {status: 'not_used'}; }
@@ -108,9 +111,11 @@ await m.serveInEgo(${JSON.stringify(request)}, {taskSpace, listTaskSpaces});`;
 // Forward one CDP client to one Page. Events are drained before each result so the
 // client observes them in the order the browser produced them.
 export async function relay(socket, page, state) {
-  let open = true, draining = Promise.resolve();
+  let open = true, draining = Promise.resolve(), queued;
   const send = message => { if (open) socket.send(JSON.stringify(message)); };
-  const drain = () => (draining = draining.then(async () => {
+  // Results waiting at the same time share the next drain, which starts after all of them arrived.
+  const drain = () => (queued ??= draining = draining.then(async () => {
+    queued = undefined;
     for (const event of await page.events()) if (event.method) send({method: event.method, params: event.params ?? {}});
   }).catch(error => { state.error ??= error.message; }));
   socket.on('message', async raw => {

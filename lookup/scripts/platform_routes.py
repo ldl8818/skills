@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -23,8 +23,9 @@ import subprocess
 import sys
 from typing import Mapping
 
+from search_routes import TIME_RANGES, since_date
+
 FILTERS = ("sort", "time_range", "content_type", "author", "community")
-SINCE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class Action:
     def supported(self) -> dict[str, object]:
         out: dict[str, object] = {name: sorted(values) for name, values in self.choices.items()}
         if self.since_operator:
-            out["time_range"] = sorted(SINCE_DAYS)
+            out["time_range"] = sorted(TIME_RANGES)
         out.update({name: "text" for name in self.options})
         if self.paged:
             out["page"] = "integer"
@@ -213,10 +214,9 @@ def build_args(action: Action, target: str | None = None, *, limit: int | None =
         if value in ("", "any", None):
             continue
         if name == "time_range" and action.since_operator:
-            if value not in SINCE_DAYS:
+            if value not in TIME_RANGES:
                 raise UnsupportedFilter(name)
-            since = (now or datetime.now(timezone.utc)) - timedelta(days=SINCE_DAYS[value])
-            target = f"{target} since:{since:%Y-%m-%d}"
+            target = f"{target} since:{since_date(value, now)}"
         elif name in action.options:
             extra += [action.options[name], value]
         elif value in action.choices.get(name, {}):

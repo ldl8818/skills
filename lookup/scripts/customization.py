@@ -117,6 +117,12 @@ raise SystemExit(bool(errors))'''
         raise ReviewError('UPSTREAM_SKILL_ROUTING_FIELDS_CHANGED')
 
 
+def live_state(scope):
+    """The live directory without files lookup deploys and refreshes by itself."""
+    skipped = set(scope.get('deployed', ()))
+    return {name: value for name, value in files(scope['live']).items() if name not in skipped}
+
+
 def create(store, dependency, target, scopes):
     """scopes: name/live/base/upstream; base=None means provenance still needs recovery."""
     root = Path(tempfile.mkdtemp(prefix=dependency + '-review-', dir=store.root))
@@ -124,7 +130,7 @@ def create(store, dependency, target, scopes):
     try:
         for index, scope in enumerate(scopes):
             area = root / str(index)
-            live_state = files(scope['live'])
+            observed = live_state(scope)
             local_state = files(scope.get('local', scope['live']))
             for label in ('local', 'base', 'upstream', 'merged'):
                 (area / label).mkdir(parents=True)
@@ -136,7 +142,7 @@ def create(store, dependency, target, scopes):
             expected_local = dict(local_state)
             if scope.get('normalize_disabled') and 'SKILL.md.disabled' in expected_local:
                 expected_local['SKILL.md'] = expected_local.pop('SKILL.md.disabled')
-            if (files(scope['live']) != live_state
+            if (live_state(scope) != observed
                     or files(scope.get('local', scope['live'])) != local_state
                     or files(area / 'local') != expected_local):
                 raise ReviewError('CUSTOMIZATION_CHANGED_DURING_SNAPSHOT')
@@ -158,7 +164,7 @@ def create(store, dependency, target, scopes):
                     target_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(area / 'local' / name, target_path)
             records.append({'name': scope['name'], 'live': str(Path(scope['live']).absolute()),
-                            'live_state': live_state,
+                            'live_state': observed, 'deployed': sorted(scope.get('deployed', ())),
                             'base_known': scope.get('base') is not None,
                             'upstream_known': scope.get('upstream') is not None,
                             'local': local, 'base': base, 'upstream': files(area / 'upstream'),
@@ -199,7 +205,7 @@ def assert_inputs(root, request, check_live=True):
         if ('observed-after-install' in scope and
                 files(area / 'observed-after-install') != scope['observed-after-install']):
             raise ReviewError('CUSTOMIZATION_REVIEW_INPUT_CHANGED')
-        if check_live and files(scope['live']) != scope['live_state']:
+        if check_live and live_state(scope) != scope['live_state']:
             raise ReviewError('CUSTOMIZATION_CHANGED_DURING_REVIEW')
 
 
@@ -311,6 +317,7 @@ def restart(store, dependency, deployed=()):
         if scope['name'] == 'clis' and dependency == 'opencli':
             # A clis scope is an effective overlay, while live contains only
             # shadow files. Reconstruct it from the original built-in tree.
+            item['deployed'] = deployed
             with tempfile.TemporaryDirectory(prefix='lookup-overlay-replan-') as temporary:
                 effective = Path(temporary)
                 copy_source(area / 'base', effective)

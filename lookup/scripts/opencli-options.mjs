@@ -16,6 +16,12 @@ export function lookupOptions(input) {
   return {args, fields};
 }
 
+// The command and its arguments, without the global --profile and the -- separator. The runner and
+// the worker both decide with this whether a Space is needed, so they can never disagree.
+export function commandOf(args) {
+  return args.filter((arg, i) => arg !== '--' && arg !== '--profile' && !arg.startsWith('--profile=') && args[i - 1] !== '--profile');
+}
+
 export function project(data, fields) {
   if (!fields) return data;
   if (Array.isArray(data) && data.length && data.every(x => x && typeof x.field === 'string' && Object.hasOwn(x, 'value'))) {

@@ -400,8 +400,8 @@ else
 fi
 
 # ---------- 5. --live 真实最小查询 ----------
-if [[ "$LIVE" -eq 1 && "$L3_OK" -eq 1 ]]; then
-  head_ "真实查询（使用原生 owned tab 收尾）"
+if [[ "$LIVE" -eq 1 ]]; then
+  head_ "真实查询（在独立 Space 内执行）"
   probe_word="ai"
   export OPENCLI_BROWSER_COMMAND_TIMEOUT=15
 
@@ -446,7 +446,7 @@ if [[ "$LIVE" -eq 1 && "$L3_OK" -eq 1 ]]; then
   run_live "OpenCLI B站 search" json-list node "$SELF_DIR/opencli-run.mjs" bilibili search "$probe_word" --type video -f json --limit 1 --window background --site-session ephemeral --keep-tab false
 else
   head_ "真实查询"
-  skip "未加 --live 或桥接门禁未就绪，跳过平台业务请求"
+  skip "未加 --live，跳过平台业务请求"
 fi
 
 # ---------- 汇总 ----------

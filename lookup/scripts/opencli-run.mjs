@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { opencliExecutable, supervisedCommand, checkUpdates, reportUpdates } from './upstream-client.mjs'
 import { realHomeEnv, resolveBinding } from './opencli-profile.mjs'
-import { lookupOptions } from './opencli-options.mjs'
+import { commandOf, lookupOptions } from './opencli-options.mjs'
 import { opensWindow, usesSpace } from './opencli-space.mjs'
 
 function fail(code, message) {
@@ -26,8 +26,7 @@ catch (error) { fail(error.code, error.message) }
 if (process.env.OPENCLI_DAEMON_PORT?.trim()) {
   fail('OPENCLI_CONFIG_REJECTED', 'OpenCLI manages its own daemon port; remove OPENCLI_DAEMON_PORT')
 }
-const command = args.filter((arg, index) => arg !== '--profile' && !arg.startsWith('--profile=')
-  && args[index - 1] !== '--profile' && arg !== '--')
+const command = commandOf(args)
 if (opensWindow(command) && !options.some(arg => ['--help', '-h'].includes(arg))) {
   fail('EGO_SPACE_REQUIRED', 'Pages open only in an ego TaskSpace: use ego-run.mjs for interactive work or ego-login.mjs for a sign-in handoff')
 }
@@ -64,9 +63,8 @@ const pinnedArgs = args.map((arg, index) => index >= options.length ? arg
   : arg.startsWith('--profile=') ? '--profile=' + profile
   : options[index - 1] === '--profile' ? profile : arg)
 const worker = !options.some(arg => ['--version', '--help', '-h'].includes(arg)) && (usesSpace(command) || !!parsed.fields)
-// One token: upstream.py takes the first argument without a dash as the site.
 const forwarded = [...(worker && parsed.fields ? ['--lookup-fields=' + parsed.fields.join(',')] : []), ...pinnedArgs]
-const [executable, dispatchArgs] = supervisedCommand(selected, forwarded, worker)
+const [executable, dispatchArgs] = supervisedCommand(selected, forwarded, worker, command[0])
 const detached = !selected.supervised && process.platform !== 'win32'
 const child = spawn(executable, dispatchArgs, {env, stdio: 'inherit', shell: false, detached})
 let stoppedCode

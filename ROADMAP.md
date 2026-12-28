@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.11.0（独立下载快照仍为 2.8.0）、`skill-manager` 2.11.2、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.2.0（原版，定制由 `lookup/adapters/` 中间层提供），本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.11.1（独立下载快照仍为 2.8.0）、`skill-manager` 2.11.2、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.2.0（原版，定制由 `lookup/adapters/` 中间层提供），本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -12,6 +12,7 @@
 
 ## 待办
 
+- `lookup` 新接入页面签名的 LinkedIn、LinkedIn Learning、脉脉命令，以及 X、YouTube 与 LinkedIn 写命令，待有真实需要时补真机验证。
 - MacBook Air 拉取后在 `lookup/` 运行 `python3 scripts/install-cli.py --opencli`，让系统 `opencli` 命令也走 Space。
 - 下次遇到平台需要登录时，实测 `ego-login.mjs` 的打开、交接与登录后恢复。
 - MacBook Air 拉取后在 `lookup/` 依次运行 `python3 scripts/upstream.py adapters install --replace` 与 `upgrade opencli`，再跑 `adapters check`；不需要合并补丁。
@@ -26,6 +27,7 @@
 
 ## 最近完成
 
+- 2026-12-28 23:45：`lookup` 2.11.1：修复 YouTube 观看历史等 27 条命令因取出 Cookie 被 ego 拒绝而失败，改由页面自己填写登录令牌，`adapters check` 新增 `unsigned` 列出漏接命令；修复命令前带 `--` 时绕过 Space、升级后真实请求超时跳过回退、参数里出现站点名误触发该站点检查、审查期间重新部署适配文件被当成用户改动。MCP 改为按站点排队、最多三个站点并行，Space 与 Cookie 类失败给出明确原因和下一步；抖音缺失计数写成空值并保留真实的 0。同时合并重复的缓存、错误码与自动更新判断。
 - 2026-12-28 21:55：`lookup` 2.11.0：需要页面的 OpenCLI 站点命令全部改在 `ego-lite` 的自有 Space 内执行，沿用已登录账号，用完只关该 Space，不再经扩展弹出临时窗口；不需要页面的仍直接取。规则由 `scripts/opencli-space.mjs` 与 runner 强制，`opencli browser` 与调用者指定的 CDP 地址一律拒绝；人工登录改用 `scripts/ego-login.mjs`。去掉全部按 OpenCLI 版本号放行的判断，改由命令合约、中间层核对与真实请求决定；唯一例外是托管更新遇到大版本只提醒，由用户发起；旧的单平台原生加速实现退役。新增 `install-cli.py --opencli`，让系统 `opencli` 命令也走同一入口。两张架构图统一由 `assets/src/render.mjs` 渲染，版本或图源变化后未重画会被测试与自检拦下。
 - 2026-12-28 21:30：`lookup` 2.10.0：托管 OpenCLI 由 2.0.3 升级至 2.2.0，并把全部定制改为中间层：`adapters/` 在外面扩展 30 条上游命令，不改、不复制上游文件，原有整文件副本与全部补丁退役。升级流程新增三道保险：中间层未生效即报错、上游改动到相关片段时列出命令并停在原版本、切换后真实请求退化自动回退且不再重试该版本。删除近万行的上游文件与命令台账，改为只核对 lookup 用到的命令；上游新增动作默认不开放、只作提示。同时修复 X 搜索被满意度卡片打断、小红书筛选、YouTube 后台字幕与 B站课程行报错；MCP 新增抖音评论与 B站时间筛选。
 - 2026-12-28 18:30：`lookup` 2.9.0 对齐 MCP 与本地 Skill：新增 `scripts/platform_routes.py` 作为平台动作、筛选、上限与不开放理由的唯一来源，MCP 白名单、参数与能力清单由其派生；补齐 X 最新排序、长文与评论、多平台筛选／翻页、`get_trending`、长文续读、短链展开、`search_web` 时间／域名筛选与 `multi` 聚合；`lookup-mcp.py` 在脚本变化后自动加载并通知客户端，加载失败保留上一可用版本。未发布独立快照。
@@ -47,10 +49,10 @@
 - 2026-11-25 00:56：更新 `lookup` 随包 Agent Reach 1.6.1 完整源码至 `8d9ecc1`（126 文件对账、保留 12 项适配），MacBook Air 启用随包运行环境并实测 OpenCLI 的 X 站内搜索。
 - 2026-11-21 12:13：MacBook Air 启用退役 Skill 目录自动清理 Hook，清除 `download-video`、`health`、`hunt` 空壳残留，核对 `video-downloader` 入口可读。
 - 2026-11-17 08:59：修正 `check`/`ui` 验证范围规范（遵循项目 CI 政策与局部界面验证边界）。
-- 2026-11-06 22:05：完成 Waza 系（70 源文件）、`neat-freak`（96 源文件）、`luobo-ppt`（114 源文件）与 `lookup` 2.6.2 整仓上游对账升级。
 
 ## 最近验证
 
+- 2026-12-28 23:45：Mac Mini 验收 `lookup` 2.11.1：Python 519 项、Node 80 项通过，`selftest.sh` 41 通过／0 失败／3 跳过。真机只读请求通过：YouTube 历史、六类固定请求，以及抖音搜索与详情、B站、Reddit；三个站点并行共 12.7 秒，单项合计 25.7 秒。限制：LinkedIn、脉脉与全部写命令只用上游原代码加合成页面离线核对，未做真实请求；需要把整包 Cookie 交给浏览器外程序的命令仍会报 `EGO_COOKIE_READ_BLOCKED`。
 - 2026-12-28 21:55：Mac Mini 验收 `lookup` 2.11.0：全部 Python 与 Node 测试文件通过，`selftest.sh` 40 通过／0 失败／3 跳过；六类真机只读请求在 Space 通道全部通过，另测 X 关注列表与本人推文、YouTube 30 条搜索翻页、B站带 Profile 与字段裁剪、公众号搜索、Hacker News 均通过，前台应用未变化、无残留目录。限制：人工登录交接未真机实测；X 长文与列表帖子无可用样本；X 批量关注与列表写操作预计报 `EGO_COOKIE_READ_BLOCKED`，未做真实写入。
 - 2026-12-28 21:30：Mac Mini 验收 `lookup` 2.10.0 中间层：Python 29 个测试文件、Node 78 项通过，`selftest.sh` 40 通过／0 失败／3 跳过；隔离演练 2.0.3 → 2.2.0 用时 9 秒、无需合并、可回退，带旧副本的机器同样通过。真机六类只读请求通过，X 按互动排序与单帖原图下载通过；用录制数据对比新旧输出，X 归档／书签／喜欢／时间线、小红书与 YouTube、B站命令一致。未实测：X 书签文件夹、列表成员、列表帖子与长文（本账号无可用数据）；X 关注与列表的写操作未接入中间层。回退到 2.0.3 时公众号与小红书搜索会明确报错。
 - 2026-12-28 18:30：Mac Mini 验收 `lookup` 2.9.0：MCP 单测 65 项、契约 11 项、抖音 15 项及搜索相关定向单测通过，`selftest.sh` 40 通过／0 失败／3 跳过，平台表与已装 OpenCLI 2.0.3 一致；真实 stdio 会话实测 X 最新搜索／长文／评论／用户帖／趋势、B站、V2EX、HN、`multi` 等可用，并用脚本副本实测热加载、坏文件回退与恢复。限制：小红书搜索筛选失败，YouTube 字幕未取到成功样本，Reddit 被站点 403，公众号原文遇验证码即停止；小红书／抖音／B站用户列表、雪球及 `xhslink.com` 未经 MCP 真机验证，WebCodex 端到端未验。

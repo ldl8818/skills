@@ -2,7 +2,7 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.11.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
+用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.11.1）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
 ![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
 
@@ -260,7 +260,7 @@ python3 -m unittest discover -s tests -p 'test_result_helpers.py'
 
 可选的 [Bridge 巡检](references/bridge-watchdog.md) 由已有 Agent Autoloop 业务执行池按需登记，正常静默。
 
-默认自检查本地依赖、明确 Profile 的原生 doctor 和必要命令帮助；`--auth` 增加有界认证检查，`--live` 再执行一条最小业务查询并使用原生 owned tab 清理。可选候选缺失、合约漂移和真实业务失败分别报告。
+默认自检查本地依赖、明确 Profile 的原生 doctor 和必要命令帮助；`--auth` 增加有界认证检查，`--live` 再在独立 Space 内执行一条最小业务查询。可选候选缺失、合约漂移和真实业务失败分别报告。
 
 `--search` 是独立模式：只验证 Exa 免 Key 配置、工具 schema 和一次真实搜索，不运行浏览器检查，不调用豆包。返回非零表示配置、接口或内容验收失败；输出中的豆包状态只表示配置是否可读，不证明登录、免费额度或搜索可用。安装了 mcporter 不等于这些后端均通过。
 

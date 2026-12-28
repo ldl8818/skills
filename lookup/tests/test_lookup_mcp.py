@@ -51,14 +51,13 @@ class LookupMCPTests(unittest.TestCase):
 
     def test_row_truncation_and_douyin_unknown_counts(self):
         import json
-        data={"ok":True,"data":[{"desc":"video","plays":0,"likes":5} for _ in range(3)]}
+        data={"ok":True,"data":[{"desc":"video","plays":None,"likes":5,"shares":0} for _ in range(3)]}
         with patch.object(m,"execute",return_value=(0,json.dumps(data).encode(),b"")):
             out=m.search_platform("douyin","test",1)
         self.assertEqual(out["source_rows"],3)
         self.assertEqual(out["returned_rows"],1)
         self.assertIn("truncated_rows",out["missing_fields"])
-        self.assertIsNone(out["data"][0]["plays"])
-        self.assertEqual(out["data"][0]["likes"],5)
+        self.assertEqual([out["data"][0][k] for k in ("plays","likes","shares")],[None,5,0],"a zero that arrives here is real")
 
     def test_cdn_signatures_not_returned(self):
         self.assertEqual(m.safe_url("https://p3-pc-sign.douyinpic.com/image.jpg?x-expires=123&s=synthetic"),"https://p3-pc-sign.douyinpic.com/image.jpg")
@@ -246,7 +245,7 @@ class LookupMCPTests(unittest.TestCase):
         import asyncio
         import threading
         entered = threading.Event()
-        original = m.BROWSER_LOCK
+        original = threading.Lock()
         class Gate:
             def acquire(self, timeout):
                 entered.set()
@@ -260,7 +259,7 @@ class LookupMCPTests(unittest.TestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-        with patch.object(m, "BROWSER_LOCK", Gate()), patch.object(m.subprocess, "Popen") as popen:
+        with patch.dict(m.SITE_LOCKS, twitter=Gate()), patch.object(m.subprocess, "Popen") as popen:
             asyncio.run(exercise())
             popen.assert_not_called()
 
@@ -295,9 +294,8 @@ class LookupMCPTests(unittest.TestCase):
             popen.assert_not_called()
 
     def test_browser_lock_busy_returns_without_executing(self):
-        self.assertTrue(m.BROWSER_LOCK.acquire(blocking=False))
-        try:
-            with patch.object(m,"BROWSER_LOCK_TIMEOUT",0.01),patch.object(m,"execute") as run:
+        with m.browser_turn("twitter"):
+            with patch.object(m,"BROWSER_WAIT",0.01),patch.object(m,"execute") as run:
                 out=m.search_platform("x","test",1)
                 x_out=m.read_x_post("https://x.com/alice/status/123")
                 bad_x=m.read_x_post("https://example.com/not-x")
@@ -308,8 +306,29 @@ class LookupMCPTests(unittest.TestCase):
             self.assertFalse(bad_x["success"])
             self.assertEqual(bad_x["error"],"INVALID_X_POST_URL")
             run.assert_not_called()
-        finally:
-            m.BROWSER_LOCK.release()
+
+    def test_sites_run_side_by_side_up_to_the_cap_and_slots_are_returned(self):
+        with patch.object(m, "BROWSER_WAIT", 0.01):
+            with m.browser_turn("a"), m.browser_turn("b"), m.browser_turn("c"):
+                for site in ("a", "d"):
+                    with self.assertRaises(m.BrowserBusy), m.browser_turn(site):
+                        self.fail("entered")
+            for _ in range(5):
+                with self.assertRaises(ZeroDivisionError), m.browser_turn("a"):
+                    1 / 0
+            with m.browser_turn("a"), m.browser_turn("b"), m.browser_turn("d"):
+                pass
+
+    def test_space_problems_keep_their_code_and_say_what_to_do(self):
+        import asyncio
+        for code in ("EGO_SPACE_UNAVAILABLE", "EGO_COOKIE_READ_BLOCKED"):
+            reply = (1, b'{"ok":false,"error":{"code":"COMMAND_EXEC","message":"x"}}', json.dumps({"error": {"code": code}}).encode())
+            for call in ((m.search_platform, "youtube", "q", 1), (m.read_x_post, "https://x.com/alice/status/123")):
+                with self.subTest(code=code, tool=call[0].__name__), patch.object(m, "execute", return_value=reply), \
+                        patch.object(m._x, "execute", return_value=reply):
+                    out = asyncio.run(m._tool(call[0])(*call[1:]))
+                    self.assertEqual(out["error"], code)
+                    self.assertIn("sign in again" if "COOKIE" in code else "open ego-lite", out["next"])
 
     def test_get_docs_uses_current_python_executable(self):
         with patch.object(m,"execute",return_value=(0,b"doc body",b'{"status":"ok"}\n')) as run:
@@ -403,6 +422,17 @@ class PlatformParityTests(unittest.TestCase):
         with patch.object(m, "execute", return_value=(0, payload, b"")) as run:
             out = fn(*args, **kwargs)
         return out, [c.args[0][2:] for c in run.call_args_list]
+
+    def test_cache_expires_and_drops_the_least_recently_used(self):
+        cache = m.TTLCache(2, 10)
+        with patch.object(m.time, "monotonic", side_effect=lambda: now[0]):
+            now = [0.0]
+            cache.put("a", 1); cache.put("b", 2)
+            cache.put("a", 3)  # a refreshed entry is no longer the oldest
+            cache.put("c", 4)
+            self.assertEqual([cache.fresh(k) for k in "abc"], [3, None, 4])
+            now[0] = 10.0
+            self.assertIsNone(cache.fresh("a"))
 
     def test_filters_reach_the_cli(self):
         window = ["--window", "background", "-f", "json"]

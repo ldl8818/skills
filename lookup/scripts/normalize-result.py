@@ -220,7 +220,7 @@ def normalize(capture, budget=40000):
         if not unknown and not result["truncated"] and code == "EMPTY_RESULT" and capture.get("empty_confirmed") is True:
             result.update(status="empty", items=[], empty_confirmed=True)
             return result
-        scope = ("transport_profile" if code == "BROWSER_CONNECT" else
+        scope = ("transport_profile" if code in {"BROWSER_CONNECT", "EGO_SPACE_UNAVAILABLE"} else
                  "site_profile" if code in {"AUTH_REQUIRED", "SECURITY_BLOCK"} else "site_action")
         result["error"] = {"code": "OUTCOME_UNKNOWN" if unknown else code,
                            "scope": scope, "outcome_unknown": unknown}
@@ -260,7 +260,7 @@ def normalize(capture, budget=40000):
             if isinstance(row, dict):
                 row = dict(row)
                 for field in ("plays", "comments", "shares"):
-                    if row.get(field) == 0:
+                    if not row.get(field):  # 0 in captures made without lookup's adapter
                         row[field] = None
                         if field not in result["missing_fields"]:
                             result["missing_fields"].append(field)

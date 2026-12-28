@@ -43,7 +43,7 @@ cli({ site: '${site}', name: '${name}', columns: ${JSON.stringify(columns)}, fun
 const run = (key, page, kwargs = {}) => getRegistry().get(key).func(page, kwargs);
 
 const EXTENDS = /^extend\('([a-z0-9-]+\/[a-z0-9-]+)'/gm;
-const siteFiles = readdirSync(path.join(root, 'adapters')).filter(site => !['_lookup', 'douyin'].includes(site));
+const siteFiles = readdirSync(path.join(root, 'adapters')).filter(site => site !== '_lookup');
 const sources = Object.fromEntries(siteFiles.map(site => [site, readFileSync(path.join(root, 'adapters', site, 'lookup.js'), 'utf8')]));
 for (const source of Object.values(sources)) {
   for (const [, key] of source.matchAll(EXTENDS)) stock(key, ['id', 'likes', 'title', 'url'], async page => page.evaluate('stock'));
@@ -159,6 +159,36 @@ test('session: stock code gets a placeholder and the page signs the request itse
   assert.deepEqual(plain(await run(key, page)), { 'X-Csrf-Token': SECRET });
   assert.ok(!held.includes(SECRET));
   assert.ok(!JSON.stringify(page.sent).includes(SECRET), 'the token never leaves the page');
+});
+
+test('session: every site signs with its own cookie, without the quotes LinkedIn puts around it', async () => {
+  for (const [session, cookie, name] of [['youtube', `a=1; __Secure-3PAPISID=${SECRET}`, '__Secure-3PAPISID'],
+    ['linkedin', `JSESSIONID="${SECRET}"; lang=en`, 'JSESSIONID'], ['maimai', `csrftoken=${SECRET}`, 'csrftoken']]) {
+    const host = { youtube: 'www.youtube.com', linkedin: 'www.linkedin.com', maimai: 'maimai.cn' }[session];
+    const page = signedPage({ cookie, hostname: host });
+    const key = command({ session }, async page => page.evaluate(`(() => ({ token: ${JSON.stringify(
+      (await page.getCookies({ url: 'https://' + host })).find(item => item.name === name).value)} }))()`));
+    assert.deepEqual(plain(await run(key, page)), { token: SECRET }, session);
+    assert.ok(!JSON.stringify(page.sent).includes(SECRET), session);
+  }
+});
+
+test('session: every command that signs, writes included, is wired to its site', () => {
+  const sessions = Object.fromEntries(extensions.filter(item => item.session).map(item => [item.key, item.session]));
+  for (const [key, session] of Object.entries({ 'youtube/history': 'youtube', 'youtube/like': 'youtube', 'twitter/list-add': 'twitter',
+    'linkedin/search': 'linkedin', 'linkedin-learning/search': 'linkedin', 'maimai/search-talents': 'maimai' })) assert.equal(sessions[key], session, key);
+});
+
+test('Douyin: a missing count is unknown and a real zero stays zero', async () => {
+  bodies.set('douyin/search', async () => [{ url: 'u', plays: 0, likes: 0, comments: 0, shares: 0 }, { url: 'v', plays: 0, likes: 7, comments: 0, shares: 0 }]);
+  assert.deepEqual((await run('douyin/search', {})).map(row => [row.plays, row.likes, row.comments, row.shares]), [[null, null, null, null], [null, 7, null, null]]);
+  const answers = value => ({ evaluateOnce: async () => ({ httpStatus: 200, data: structuredClone(value) }) });
+  bodies.set('douyin/detail', async page => { await page.evaluateOnce('fetch'); return [{ aweme_id: '7', digg: 0, comment: 0, collect: 0, share: 0 }]; });
+  const [row] = await run('douyin/detail', answers({ aweme_detail: { aweme_id: '7', statistics: { digg_count: 0, comment_count: 3 } } }));
+  assert.deepEqual([row.digg, row.comment, row.collect, row.share], [0, 3, null, null]);
+  bodies.set('douyin/user-videos', async page => { await page.evaluateOnce('fetch'); return [{ aweme_id: '1', digg_count: 0 }, { aweme_id: '2', digg_count: 0 }]; });
+  const rows = await run('douyin/user-videos', answers({ aweme_list: [{ aweme_id: '1', statistics: { digg_count: 0 } }, { aweme_id: '2' }] }));
+  assert.deepEqual(rows.map(row => row.digg_count), [0, null]);
 });
 
 test('session: a token passed as a function argument is filled in inside the page too', async () => {

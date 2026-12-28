@@ -120,10 +120,9 @@ def contract(binary, expected=None, env=None):
             raise SourceError('registry_deadline_exceeded')
         result = subprocess.run([str(binary), 'list', '--limit', '100', '--offset', str(offset), '-f', 'json'],
                                 env=env, text=True, capture_output=True, timeout=min(15, remaining), check=True)
-        # OpenCLI only warns when a local adapter cannot load, then silently runs the built-in one.
-        broken = [line for line in (getattr(result, 'stderr', '') or '').splitlines() if 'Failed to load module' in line]
-        if broken:
-            raise SourceError('adapter_load_failed: ' + broken[0].split('Failed to load module', 1)[1].strip())
+        broken = adapters.load_problem(getattr(result, 'stderr', ''))
+        if broken is not None:
+            raise SourceError('adapter_load_failed: ' + broken)
         response = json.loads(result.stdout)
         if response.get('ok') is not True or not isinstance(response.get('data'), dict):
             raise SourceError('registry_invalid')

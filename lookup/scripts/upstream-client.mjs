@@ -31,9 +31,9 @@ export function egoCommand(binary) {
     ? [python, ['-B', helper, 'ego-use', binary]]
     : [binary, ['nodejs']];
 }
-export function supervisedCommand(selected, args, native = false) {
+export function supervisedCommand(selected, args, native = false, site = '') {
   return selected.supervised
-    ? [python, [helper, native ? 'native-use' : 'use', '--expected', selected.binary, '--node', process.execPath, '--', ...args]]
+    ? [python, [helper, native ? 'native-use' : 'use', '--expected', selected.binary, '--node', process.execPath, ...(site ? ['--site=' + site] : []), '--', ...args]]
     : native ? [process.execPath, [fileURLToPath(new URL('./opencli-dispatch.mjs', import.meta.url)), selected.binary, ...args]] : [selected.binary, args];
 }
 export function checkUpdates(dependency, current, env = process.env) {
