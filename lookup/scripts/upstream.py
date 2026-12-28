@@ -1635,7 +1635,8 @@ def use(store, expected, args, native=False, node=None):
             check = subprocess.run([node, selector], capture_output=True, timeout=5)
             if check.returncode or json.loads(check.stdout).get('profile') != profile:
                 raise MaintenanceError('OPENCLI_PROFILE_REJECTED')
-        site = next((arg for arg in args if not arg.startswith('-')), '')
+        # Options may precede the command and take a value, so look for the site itself.
+        site = next((arg for arg in args if arg in adapters.sites()), '')
         adapters.ensure(store, binary, site)
         if native:
             return owned_process.call([node, str(ROOT / 'scripts/opencli-dispatch.mjs'), binary, *args])

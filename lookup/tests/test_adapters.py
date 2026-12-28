@@ -156,6 +156,17 @@ class UpdateGateTests(test_upstream.UpdateTests):
              patch.object(upstream, 'live_requests', side_effect=live_requests):
             return upstream.update(self.store, 'opencli')
 
+    def test_dispatch_checks_adapters_wherever_the_options_stand(self):
+        for args, site in ((['twitter', 'search', 'x'], 'twitter'),
+                           (['--profile', 'fixture', 'twitter', 'search', 'x'], 'twitter'),
+                           (['--lookup-engine', 'auto', 'xiaohongshu', 'note', 'x'], 'xiaohongshu'),
+                           (['--profile=fixture', '-f', 'json', 'youtube', 'search', 'x'], 'youtube'),
+                           (['hackernews', 'top'], '')):
+            with self.subTest(args=args), patch.object(adapters, 'ensure') as ensure, \
+                 patch.object(upstream.owned_process, 'call', return_value=0):
+                self.assertEqual(upstream.use(self.store, str(self.baseline), args), 0)
+                self.assertEqual(ensure.call_args.args[2], site)
+
     def test_changed_stock_script_keeps_the_current_version_and_lists_the_commands(self):
         problem = {'command': 'demo/read', 'problem': 'stock script changed', 'passage': 'read()'}
         with patch.object(adapters, 'fit', return_value={'ok': False, 'problems': [problem], 'commands': []}):

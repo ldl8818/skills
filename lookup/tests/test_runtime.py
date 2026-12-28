@@ -6,6 +6,7 @@ exact mock executable paths under this test's unique temporary directory.
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -110,6 +111,9 @@ import json,os,pathlib,sys,time
 base=pathlib.Path(os.environ['FAKE_BASE'])
 if sys.argv[1:]==['--version']:
     print(os.environ.get('FAKE_VERSION','2.0.2'));raise SystemExit(0)
+if sys.argv[1:3]==['list','--site']:  # The adapter check before a command of an adapted site.
+    rows=[{'command':name.replace('/',' '),'description':'[lookup]'} for name in json.loads(os.environ['FAKE_ADAPTED']) if name.startswith(sys.argv[3]+'/')]
+    print(json.dumps({'ok':True,'data':{'commands':rows}}));raise SystemExit(0)
 with (base/'dispatch').open('a') as log: log.write(json.dumps(sys.argv[1:])+'\n')
 if os.environ.get('FAKE_NEVER')=='1': time.sleep(10)
 time.sleep(float(os.environ.get('FAKE_DELAY','0')))
@@ -127,7 +131,10 @@ class RunnerTests(Fixture):
     def setUp(self):
         super().setUp()
         write(self.bin/'opencli', '#!'+sys.executable+'\n'+MOCK_OPENCLI, True)
+        write(self.base/'cli-manifest.json', '[]')
         self.env['FAKE_BASE']=str(self.base)
+        self.env['FAKE_ADAPTED']=json.dumps(re.findall(r"^extend\('([^']+)'", '\n'.join(
+            path.read_text() for path in ROOT.glob('adapters/*/lookup.js')), re.M))
         self.bind_profile()
         self.command=[REAL_NODE,str(ROOT/'scripts/opencli-run.mjs')]
 
@@ -136,6 +143,7 @@ class RunnerTests(Fixture):
         code,out,err=self.run_cmd(self.command+args,EGO_BROWSER_BIN='/nonexistent/ego')
         self.assertEqual(code,0,err)
         self.assertEqual(json.loads((self.base/'dispatch').read_text()),args)
+        self.assertTrue((self.home/'.opencli/clis/bilibili/lookup.js').is_file(), 'adapters are checked first')
 
     def test_projection_and_unknown_fields_preserve_actual_result(self):
         args=['example','read','-f','json','--lookup-fields','text']
@@ -170,6 +178,9 @@ class RunnerTests(Fixture):
         self.assertFalse((self.base/'dispatch').exists())
 
     def test_supported_worker_deadline_never_redispatches(self):
+        # Deploy the adapters first, so that the deadline falls on the command itself.
+        self.assertEqual(self.run_cmd(self.command+['bilibili','subtitle','BVsynthetic'])[0],0)
+        (self.base/'dispatch').unlink()
         code,out,err=self.run_cmd(self.command+['bilibili','subtitle','BVsynthetic'],
             EGO_BROWSER_BIN='/nonexistent/ego',LOOKUP_OPENCLI_TIMEOUT_MS='600',FAKE_NEVER='1')
         self.assertEqual(code,75)
