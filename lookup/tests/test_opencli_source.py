@@ -25,8 +25,7 @@ def archive_fixture(name='docs/guide.md', data=b'Complete original guide.\n'):
         archive.addfile(entry, io.BytesIO(data))
     payload = stream.getvalue()
     manifest = {'commit': 'synthetic', 'version': '2.0.2', 'archive_url': 'https://example.com/source.tar.gz',
-                'archive_sha256': source.sha256(payload),
-                'files': {name: {'sha256': source.sha256(data), 'size': len(data), 'mode': 0o644}}}
+                'archive_sha256': source.sha256(payload)}
     return manifest, payload
 
 
@@ -35,29 +34,31 @@ def page(commands, **extra):
 
 
 class SourceTests(unittest.TestCase):
-    def test_complete_snapshot_accounts_for_every_command_and_guide(self):
+    def test_receipt_pins_one_release_and_only_one_skill_is_discoverable(self):
         manifest = source.metadata()
-        capabilities = json.loads((ROOT / 'upstream/opencli-capabilities.json').read_text())
-        self.assertEqual(len(manifest['files']), 2346)
-        self.assertEqual(len(manifest['package']['files']), 1579)
-        self.assertEqual(len(capabilities['sites']), 170)
-        self.assertEqual(len(capabilities['site_commands']), 1223)
-        self.assertEqual(len(capabilities['builtin_commands']), 66)
-        self.assertEqual(len(capabilities['skills']), 5)
-        originals = {name for name in manifest['files'] if name.startswith(('docs/', 'skills/')) and name.endswith('.md')}
-        self.assertEqual(set(capabilities['references']), originals)
-        for command in capabilities['site_commands'].values():
-            self.assertIn(command['source'], manifest['files'])
+        self.assertTrue(manifest['archive_url'].endswith(manifest['commit']))
+        self.assertRegex(manifest['archive_sha256'], '^[0-9a-f]{64}$')
         self.assertEqual(list(ROOT.rglob('SKILL.md')), [ROOT / 'SKILL.md'])
 
-    def test_complete_archive_and_changed_inventory(self):
+    def test_needed_commands_come_from_what_lookup_uses(self):
+        needed = source.needed()
+        self.assertEqual(needed['twitter search'], 'read')
+        self.assertIsNone(needed['twitter bookmarks'], 'extended, but no route relies on its access')
+        self.assertNotIn('douyin lookup-read', needed, 'ships with lookup')
+        self.assertNotIn('12306 orders', needed)
+
+    def test_changed_archive_is_rejected(self):
         manifest, payload = archive_fixture()
         self.assertEqual(source.source_files(payload, manifest)['docs/guide.md'], b'Complete original guide.\n')
         with self.assertRaisesRegex(source.SourceError, 'archive_changed'):
             source.source_files(payload + b'changed', manifest)
-        manifest['files'] = {}
-        with self.assertRaisesRegex(source.SourceError, 'inventory_changed'):
-            source.source_files(payload, manifest)
+
+    def test_contract_rejects_an_adapter_that_only_warns_when_it_cannot_load(self):
+        broken = page([{'command': 'sample read', 'access': 'read'}])
+        broken.stderr = "notice\n⚠  Failed to load module /synthetic/clis/sample/read.js: Cannot find module './helper.js'\n"
+        with patch.object(source.subprocess, 'run', return_value=broken):
+            with self.assertRaisesRegex(source.SourceError, 'adapter_load_failed: /synthetic/clis/sample/read.js'):
+                source.contract('synthetic', {'sample read': 'read'})
 
     def test_parent_traversal_cannot_be_imported(self):
         manifest, payload = archive_fixture('../outside')
@@ -154,46 +155,39 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), payload)
             self.assertEqual([path.name for path in target.parent.iterdir()], ['source.tar.gz'])
 
-    def test_command_pages_preserve_access_and_include_new_commands(self):
-        capabilities = {'site_commands': {'example read': {'access': 'read'}},
-                        'builtin_commands': {'skills read': {'access': 'unspecified'}}}
-        pages = [page([{'command':'example read','access':'read'}], total=3, nextOffset=1),
-                 page([{'command':'skills read'}, {'command':'new action','access':'write'}], total=3)]
-        with patch.object(source.subprocess, 'run', side_effect=pages) as run:
-            result = source.contract('/synthetic/opencli', capabilities)
-        self.assertEqual(result['extra_commands'], ['new action'])
-        self.assertEqual(run.call_args.args[0], ['/synthetic/opencli','list','--limit','100','--offset','1','-f','json'])
+    def contract(self, expected, *pages, guides=source.GUIDES, text='---\nname: {}\n---\nFull native guide.'):
+        listed = types.SimpleNamespace(stdout=json.dumps({'ok': True, 'data': [{'name': name} for name in guides]}))
+        texts = [types.SimpleNamespace(stdout=text.format(name)) for name in guides]
+        with patch.object(source.subprocess, 'run', side_effect=[*pages, listed, *texts]) as self.run_command:
+            return source.contract('/synthetic/opencli', expected)
+
+    def test_every_page_is_read_and_unrelated_commands_may_come_and_go(self):
+        result = self.contract({'example read': 'read', 'skills read': None},
+                               page([{'command': 'example read', 'access': 'read'}], total=4, nextOffset=1),
+                               page([{'command': 'skills read'}, {'command': 'new action', 'access': 'write'},
+                                     {'command': 'twitter brand-new', 'access': 'read'}], total=4))
+        self.assertEqual((result['needed_commands'], result['actual_commands']), (2, 4))
+        self.assertEqual(result['undecided_reads'], ['twitter/brand-new'])
+        self.assertEqual(self.run_command.call_args_list[1].args[0],
+                         ['/synthetic/opencli', 'list', '--limit', '100', '--offset', '1', '-f', 'json'])
 
     def test_missing_and_read_to_write_changes_are_rejected(self):
-        cap = {'site_commands': {'example read': {'access':'read'}}, 'builtin_commands': {}}
-        for commands in ([], [{'command':'example read','access':'write'}]):
-            with self.subTest(commands=commands), patch.object(source.subprocess, 'run', return_value=page(commands)):
-                with self.assertRaises(source.SourceError):
-                    source.contract('/synthetic/opencli', cap)
+        for commands in ([], [{'command': 'example read', 'access': 'write'}]):
+            with self.subTest(commands=commands), self.assertRaisesRegex(source.SourceError, 'example read'):
+                self.contract({'example read': 'read'}, page(commands))
 
     def test_incomplete_or_stalled_pagination_is_rejected(self):
-        cap = {'site_commands': {}, 'builtin_commands': {}}
         for response in (page([], nextOffset=0), page([], total=1)):
-            with patch.object(source.subprocess, 'run', return_value=response):
-                with self.assertRaisesRegex(source.SourceError, 'pagination'):
-                    source.contract('/synthetic/opencli', cap)
+            with self.assertRaisesRegex(source.SourceError, 'pagination'):
+                self.contract({}, response)
 
     def test_upgrade_must_keep_every_native_execution_guide(self):
-        cap = {'site_commands': {}, 'builtin_commands': {},
-               'skills': {'opencli-browser':'skills/opencli-browser/SKILL.md',
-                          'smart-search':'skills/smart-search/SKILL.md'}}
-        registry = page([],total=0)
-        guides = types.SimpleNamespace(stdout=json.dumps({'ok':True,'data':[{'name':'opencli-browser'}]}))
-        original = types.SimpleNamespace(stdout='---\nname: opencli-browser\n---\nFull native guide.')
-        with patch.object(source.subprocess, 'run', side_effect=[registry,guides,original]):
-            self.assertEqual(source.contract('/synthetic/opencli',cap)['bundled_guides'], ['opencli-browser'])
-        missing = types.SimpleNamespace(stdout=json.dumps({'ok':True,'data':[]}))
-        with patch.object(source.subprocess, 'run', side_effect=[registry,missing]):
-            with self.assertRaisesRegex(source.SourceError, 'bundled_guides_missing'):
-                source.contract('/synthetic/opencli',cap)
-        with patch.object(source.subprocess, 'run', side_effect=[registry,guides,types.SimpleNamespace(stdout='truncated')]):
-            with self.assertRaisesRegex(source.SourceError, 'bundled_guide_invalid'):
-                source.contract('/synthetic/opencli',cap)
+        registry = page([], total=0)
+        self.assertTrue(self.contract({}, registry)['ok'])
+        with self.assertRaisesRegex(source.SourceError, 'bundled_guides_missing:opencli-usage'):
+            self.contract({}, registry, guides=source.GUIDES[:-1])
+        with self.assertRaisesRegex(source.SourceError, 'bundled_guide_invalid'):
+            self.contract({}, registry, text='truncated')
 
 
 if __name__ == '__main__':

@@ -37,14 +37,7 @@ OpenCLI 使用 [已确认的 ego-lite 连接绑定](opencli-windows.md#profile-�
 
 ## 抖音分享与长文
 
-本机在 lookup 目录内运行。使用 OpenCLI 用户适配器目录部署独立的 [lookup-read.js](../adapters/douyin/lookup-read.js)，保留现有 `douyin detail`。首次安装后比对内容和命令帮助。如果目标已存在且内容不同，先核对差异，保留本地定制。
-
-```bash
-mkdir -p "$HOME/.opencli/clis/douyin"
-cp -n adapters/douyin/lookup-read.js "$HOME/.opencli/clis/douyin/lookup-read.js"
-cmp adapters/douyin/lookup-read.js "$HOME/.opencli/clis/douyin/lookup-read.js"
-node scripts/opencli-run.mjs douyin lookup-read --help -f json
-```
+本机在 lookup 目录内运行。读取由独立的 [lookup-read.js](../adapters/douyin/lookup-read.js) 完成，随 [中间层](opencli-windows.md#中间层适配) 自动部署，保留上游 `douyin detail`。
 
 - 将完整分享文本通过标准输入送入 [douyin_read.py](../scripts/douyin_read.py)，或将原文作为 MCP `read_url` 的 `url`。支持抖音作品链接（含 `m.douyin.com`／`m.iesdouyin.com`）、含链接的分享文本、抖音短链和带双侧装饰符的口令。短链逐跳检查域名、HTTPS 和公网地址，只向已绑定浏览器传入作品数字 ID。`douyin_read.py` 退出码约定：`0` 表示完整结果，`3` 表示部分结果或 `--login` 待人工扫码，`1` 表示失败。
 - 纯口令在本机分离标题和口令，不拼接短链、不向搜索引擎提交口令。默认返回 `DOUYIN_SHARE_UNRESOLVED`。加 `--discover` 或传 `douyin_discover=true` 仅用标题在抖音综合搜索中找候选。即使只有一条同名结果也不能据此认定原稿。用原客户端打开口令后可单独传入目标作品链接，若把口令和链接同时粘贴，按链接读并标记两者关系未核实。

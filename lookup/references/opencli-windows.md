@@ -2,9 +2,9 @@
 
 **按需跳转**：[发现与执行](#发现能力与执行) · [原生执行](#已验证动作的原生执行) · [Profile绑定](#profile-绑定) · [登录交接](#登录准备与恢复) · [浏览器接口](#浏览器接口与资源) · [连接诊断](#连接诊断) · [升级验收](#升级验收)
 
-选用 OpenCLI、诊断连接或评估升级时读取。lookup 维护任务边界，上游维护命令、异步执行、连接和浏览器资源。完整源码指纹基线为正式发布2.0.2，当前托管运行已兼容至2.0.3；随包入口接受 `>=2.0.2 <3`，版本范围不是所有后续版本已实测的承诺。**所有 OpenCLI 查询与发现统一经 `node scripts/opencli-run.mjs` 执行，不直接调用 PATH 中的裸 `opencli`**，避免系统旧版与本地新版 override 混用。
+选用 OpenCLI、诊断连接或评估升级时读取。lookup 维护任务边界，上游维护命令、异步执行、连接和浏览器资源。随包入口接受 `>=2.0.2 <3`，版本范围不是所有后续版本已实测的承诺。**所有 OpenCLI 查询与发现统一经 `node scripts/opencli-run.mjs` 执行，不直接调用 PATH 中的裸 `opencli`**，避免系统旧版与本地新版 override 混用。
 
-全部170站点、1,289条公开命令、5套指南与开发维护能力统一见 [完整融合入口](OpenCLI融合.md)。本文件只维护共享执行边界；providers.json 中没有登记的动作仍可从原生注册表发现。
+全部站点与内置命令、执行指南与开发维护能力统一见 [完整融合入口](OpenCLI融合.md)。本文件只维护共享执行边界；providers.json 中没有登记的动作仍可从原生注册表发现。
 
 ## 发现能力与执行
 
@@ -31,7 +31,7 @@ node scripts/opencli-run.mjs <site> <command> ...
 
 只返回任务所需字段时，可用入口的字段裁剪选项；未指定时保留完整输出。裁剪不得补造未知值或将缺字段、错误和 partial 改为成功。只有正常内容、失败边界、资源收尾及实测收益均通过，才登记自动执行资格；完整性和资格不以工具声明或单次更快代替。
 
-当前薄适配覆盖 `xiaohongshu note` 和 `bilibili subtitle` 的普通一次性 JSON 读取。默认 `--lookup-engine auto`：本机资格记录要求至少3组结果一致、空间已关闭的样本，原生耗时中位数至少降低10%；资格同时绑定完整源、用户覆盖、执行代码、ego 版本和实际连接。资格不随 Skill 分发到其他机器。`--lookup-engine bridge` 固定原 CLI；`--lookup-engine ego` 用于受控复验，不满足参数或环境条件时明确拒绝。
+当前薄适配覆盖 `xiaohongshu note` 和 `bilibili subtitle` 的普通一次性 JSON 读取。该实现只对 OpenCLI 2.0.2 取得资格，其他版本 `auto` 自动走原 CLI。默认 `--lookup-engine auto`：本机资格记录要求至少3组结果一致、空间已关闭的样本，原生耗时中位数至少降低10%；资格同时绑定完整源、用户覆盖、执行代码、ego 版本和实际连接。资格不随 Skill 分发到其他机器。`--lookup-engine bridge` 固定原 CLI；`--lookup-engine ego` 用于受控复验，不满足参数或环境条件时明确拒绝。
 
 显式窗口模式、持久会话、CDP、插件、自定义 OpenCLI 环境、追踪及未覆盖参数沿用原 CLI；Windows 也保留原 CLI 和字段裁剪，原生资格依赖 POSIX 状态权限。原生读取使用一个自有 TaskSpace；适配器保留原等待和页面导航重试，不重建 OpenCLI 的全套浏览器框架。完整执行仍依赖同环境的 Browser Bridge 作标记校验，不能当作 Bridge 断连时的独立备份。
 
@@ -115,27 +115,40 @@ node scripts/opencli-run.mjs browser <command> --help -f json
 
 同一任务不循环诊断。已核实的连接失败或目标动作缺口只确定处理作用域，不自动批准通用浏览器兜底；单次探针不代表 OpenCLI、Agent Reach 或全部 CLI 能力不可用。适配器报结构／选择器错误时，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 区分日常查询模式（确认非登录／风控／断连后单会话兜底1次并用陈述句注明）与维护修复模式（读取当前 `opencli-autofix` 并在已有授权内完成本地修复与验证）。普通查询不自动安装或发布修复；不得将既有修复授权误读为每轮均需重新确认。
 
-### 小红书新版搜索适配
+### 中间层适配
 
-OpenCLI 2.0.2的搜索动作只识别旧 `input` 与 `/search_result`。部分页面已经使用 `textarea` 与 `/search_result_ai`，出现 `search_input_not_available` 或已显示结果却报导航超时。此问题只影响对应搜索适配，不证明连接或 note／download 失效。
+lookup 不修改、不复制 OpenCLI 的文件。定制全部放在 [adapters](../adapters/)：上游命令照常执行，中间层在外面补字段、改页面脚本中的个别片段或补登录令牌。上游升级后，没被我们碰到的部分自动用新版。
 
-已确认遇到该布局且获准修复适配器时，使用原生 `adapter eject xiaohongshu` 创建可编辑 override，再应用随包[补丁](../patches/opencli-2.0.2-xiaohongshu-search.patch)。先核对当前版本、trace 指向的源码及已有 override；已有本地改动时先比较，不覆盖。首次创建且来源仍与2.0.2一致时，可在该 override 目录先运行 `patch --dry-run -p1 -F 0 < <补丁绝对路径>`，通过后用相同命令去掉 `--dry-run` 应用。补丁不由 runner 自动注入，也不修改固定来源快照或 npm 包。
+```bash
+python3 scripts/upstream.py adapters check              # 离线：定制与已装版本是否对得上，有没有旧副本挡住
+python3 scripts/upstream.py adapters install --replace  # 部署；挡路的旧整文件副本移入备份目录
+python3 scripts/upstream.py adapters live               # 六类真实只读请求，需要浏览器与登录
+```
 
-该补丁保留唯一可见控件、账号／风控检查及结果校验，仅支持已确认的新输入框、提交控件、结果路径与额外一层关键词编码。修复后须重跑原真实查询及同站正文／下载动作。升级时按[定制比较](上游更新.md)检查新上游是否已覆盖，不能长期盲套旧补丁。恢复本次新建 override 时，先核对其间没有新改动，再使用原生 `adapter reset xiaohongshu`；存在其他改动时仅还原本补丁。
+日常不必手动部署：调用相关站点前，runner 发现文件有变化会重新部署并确认生效。
 
-同版本的搜索卡片会随排序显示点赞、收藏或评论数，原适配器统一写入 `likes`，因此“最多收藏”的数字不能当作点赞数。确认此布局后，在已有 override 上按同一比较与 dry-run 流程应用[搜索指标基础补丁](../patches/opencli-2.0.2-xiaohongshu-search-metrics.patch)：收藏与评论分别写入 `collects`、`comments`，未取得的点赞保留为空。该补丁作为下文完整指标修复的前置差异保留。搜索的 `published_at` 由笔记 ID 推算，不是页面确认的发布时间或更新时间。
+**写法**：每个站点一个 `adapters/<site>/lookup.js`，每条命令一次 `extend('<site>/<command>', {...})`，可用的钩子见 [layer.js](../adapters/_lookup/layer.js) 开头的说明。优先用只看结果的 `result`／`after`；只有上游脚本本身出错或丢字段时才用 `scripts[].edit`，片段尽量短。文件须含 `cli(` 字样，否则 OpenCLI 不加载。
 
-### X 单帖媒体下载适配
+**不静默失效**：OpenCLI 遇到加载失败只给一行警告，然后改用原版。因此 lookup 在部署和升级时核对每条命令是否带有 `[lookup]` 标记，缺一条就报错。要改的片段在上游找不到或出现多次时，`check` 会列出命令和片段，升级停在原版本。运行中找不到来源记录、脚本没有执行时同样报错，不返回残缺结果。
 
-OpenCLI 2.0.2的单帖下载在等待3秒后扫描整个页面的媒体节点；媒体未进入 DOM 时可能误报空结果，回复区图片也可能被错算到目标帖。已经确认该问题且获准维护时，按上述 override 流程使用 `adapter eject twitter` 与[下载补丁](../patches/opencli-2.0.2-twitter-download.patch)。该补丁同时修改 `download.js` 和 `thread.js`，必须完整应用，不能只复制一个文件。
+**删除定制的条件**：上游一次成功不能证明定制多余，须在原触发条件出现时用原版复测通过。
 
-单帖下载复用原生 thread 的读取实现，按精确帖子 ID 选择媒体，图片请求 `name=orig`；已有 API／账号错误原样停止。目标缺失或声明有媒体却缺 URL 为提取失败，只有目标已取得且确实无媒体才报空结果。用户媒体列表路径保留原实现。维护后核对单帖有图、无媒体和原 thread 动作，实际文件仍须验格式、尺寸、归属与完整性。恢复与升级遵循同一 override 比较边界。
+| 命令 | 补的内容 |
+| --- | --- |
+| X 帖子类 | 完整互动数；跳过混在结果里的满意度卡片；归档中途中断也保留完整互动数 |
+| X 其他读取 | 页面自己填写登录令牌，令牌不离开浏览器 |
+| X 单帖下载 | 图片取原图 |
+| 小红书列表、笔记、评论 | 完整互动数，未知不写成 0 |
+| 小红书搜索筛选 | 按钮改名或被替换后仍能重开面板，条件只点一次；混入未筛选的旧结果时报错 |
+| YouTube 字幕 | 后台窗口不能播放时改读页面「内容转文字」面板 |
+| B站搜索 | 跳过没有 BV 号的付费课程 |
+| 公众号搜索 | 作者、`https` 链接、等待分批加载 |
+
+YouTube 文字面板只有开始时间，结束时间取下一条的开始。请求的语言不存在时报错并列出可用语言；同一语言有多个变体（如 `zh-CN` 与 `zh-TW`）时面板不能指定变体，命令行会在 stderr 提示。小红书搜索的 `published_at` 由笔记 ID 推算，不是页面确认的发布时间。
 
 ### 小红书与 X 的互动指标
 
-已经确认指标错配、遗漏或缺失误报0时，使用[完整指标补丁](../patches/opencli-2.0.2-engagement.patch)与[小红书 helper](../patches/opencli-engagement/xiaohongshu-engagement.js)、[X helper](../patches/opencli-engagement/twitter-engagement.js)。维护入口、覆盖范围和离线验证见[补丁用法](../patches/opencli-engagement/README.md)。不修改 npm 包或固定来源快照。
-
-完整补丁保留原字段名，统一以 `null` 表示未提供或无法识别的指标，真实0继续保留0。小红书计数保留原始数字／缩写文本；`1.2万`不能宣称是精确计数。X 保留各动作既有的浏览量字符串／数字类型。
+统一以 `null` 表示未提供或无法识别的指标，真实 0 继续保留 0。小红书计数保留原始数字／缩写文本；`1.2万` 不能宣称是精确计数。X 保留各动作既有的浏览量字符串／数字类型。
 
 | 平台 | 字段 | 对应来源 |
 | --- | --- | --- |
@@ -154,7 +167,7 @@ X 的搜索、详情、时间线、作者推文、收藏与点赞读取路径共
 
 使用时提醒、`lookup update`、按依赖授权及隔离维护见 [上游更新.md](上游更新.md)。本节维护 OpenCLI 特有执行契约，不另建更新策略。
 
-维护时先核对正式发布包、安装版本、扩展及公开帮助。在隔离目录遍历完整注册表、核对常用动作参数／字段，再测试明确 Profile、显式／隐式 CDP、延迟结果、业务失败、超时结果未知与原生清理；需要换服务时先核对是否有其他任务使用，不能用杀共享进程解决。
+维护时先核对正式发布包、安装版本、扩展及公开帮助。在隔离目录核对 lookup 用到的命令、参数／字段与中间层，再测试明确 Profile、显式／隐式 CDP、延迟结果、业务失败、超时结果未知与原生清理；需要换服务时先核对是否有其他任务使用，不能用杀共享进程解决。
 
 已有 helper 的唯一实现若被上游可靠覆盖，删去该实现及对应旧测试，保留本地边界回归。新增版本适配不得退回包内 monkey patch。升级不通过时保留原可用版本；已切换后按维护前记录恢复原版本与必要配置，不清空登录资料。
 
@@ -164,7 +177,7 @@ X 的搜索、详情、时间线、作者推文、收藏与点赞读取路径共
 
 - 首次业务读取不再强制预跑 health：明确 Profile 的实际动作负责连接并返回错误，doctor 仅在连接有疑点时补证，减少重复探测。Profile 错误必须失败，不能借在线账号兜底。
 - 连接启动与恢复交给原生 doctor，不再承诺旧 helper 的5秒失败／22秒冷启动时序。runner 保留整次默认90秒预算，公开 CLI 的版本检查最多5秒；超时后的未知结果边界保持。
-- 接受已验证的2.0.2及后续2.x公开契约，取消对包内源码特征的绑定；必要命令帮助、自检与受影响实测负责发现契约漂移。升主版本或合约不符时先维护验收，不盲目继续。
+- 接受 2.x 公开契约（最低 2.0.2），取消对包内源码特征的绑定；必要命令帮助、自检与受影响实测负责发现契约漂移。升主版本或合约不符时先维护验收，不盲目继续。
 - selftest 从整份旧注册表与站点级 `verify` 改为逐项核对所需动作的公开帮助，覆盖只读权限、必要参数和字段。它不承担全站 adapter 开发检查；命令存在、业务成功与资源释放分别验收。
 
-来源：[2.0.2发布](https://github.com/jackwener/opencli/releases/tag/v2.0.2)、[原生 CLI](https://github.com/jackwener/opencli/blob/v2.0.2/src/cli.ts)、[doctor](https://github.com/jackwener/opencli/blob/v2.0.2/src/doctor.ts)、[随包浏览器 Skill](https://github.com/jackwener/opencli/blob/v2.0.2/skills/opencli-browser/SKILL.md)。
+来源：[发布记录](https://github.com/jackwener/opencli/releases)、[原生 CLI](https://github.com/jackwener/opencli/blob/main/src/cli.ts)、[doctor](https://github.com/jackwener/opencli/blob/main/src/doctor.ts)、[随包浏览器 Skill](https://github.com/jackwener/opencli/blob/main/skills/opencli-browser/SKILL.md)。

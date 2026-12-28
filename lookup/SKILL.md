@@ -4,7 +4,7 @@ description: "全网搜索（元宝/AnySearch/豆包/Exa/Tavily 免费优先）�
 when_to_use: "小红书、推特、Twitter、X、YouTube、抖音、Douyin、B站、Bilibili、公众号、ego-lite、ego-browser、全网搜索、联网搜索、查官方资料、查库文档、Context7、读这个链接、平台搜索与评论、招聘与职位、行情与 RSS、在线字幕与播客转写、配置或诊断联网工具、OpenCLI 能力与适配器或插件维护、操作网页、选择浏览器、验收本地页面、web search、read URL、browser automation、lookup update、lookup upgrade、更新 lookup、更新 lookup 上游"
 dispatch_intent: "统一承接全网搜索、主流平台内容检索与浏览器任务，按成本分层默认免费优先选路并核验证据；指定视频链接下载落盘与多模态逐字稿预处理交给 video-downloader；已安装 skill-manager 时，lookup 本体与上游更新由 skill-manager 发起并委派自身维护器，未安装时由 lookup 直接承接更新维护并保留终端入口。"
 metadata:
-  version: "2.9.0"
+  version: "2.10.0"
   source: local
 ---
 
@@ -65,8 +65,8 @@ metadata:
 | 全网搜索顺序、统一 API Key 直连、Context7、mcporter、静态正文、本机历史 | [search-routing.md](references/search-routing.md)（[成本顺序](references/search-routing.md#成本分层与免费顺序) / [API Key直连](references/search-routing.md#统一-api-key-直连入口推荐) / [Context7](references/search-routing.md#context7-库文档入口可选) / [网页提取](references/search-routing.md#读取已知网页) / [本机历史](references/search-routing.md#本机历史与站点经验)） |
 | 平台动作细节、时效与内容边界 | [platform-routing.md](references/platform-routing.md) |
 | 浏览器选择、本地 UI 面板例外、操作前选路 | [浏览器选路.md](references/浏览器选路.md) |
-| OpenCLI 绑定、原生加速、登录交接、诊断与定向补丁 | [opencli-windows.md](references/opencli-windows.md)（[Profile绑定](references/opencli-windows.md#profile-绑定) / [登录交接](references/opencli-windows.md#登录准备与恢复) / [连接诊断](references/opencli-windows.md#连接诊断) / [原生执行](references/opencli-windows.md#已验证动作的原生执行)） |
-| OpenCLI 全部170站点／内置命令／5套指南／开发修复 | [OpenCLI融合.md](references/OpenCLI融合.md) |
+| OpenCLI 绑定、原生加速、登录交接、诊断与中间层适配 | [opencli-windows.md](references/opencli-windows.md)（[Profile绑定](references/opencli-windows.md#profile-绑定) / [登录交接](references/opencli-windows.md#登录准备与恢复) / [连接诊断](references/opencli-windows.md#连接诊断) / [原生执行](references/opencli-windows.md#已验证动作的原生执行)） |
+| OpenCLI 全部站点／内置命令／执行指南／开发修复 | [OpenCLI融合.md](references/OpenCLI融合.md) |
 | Agent Reach 完整渠道、私有环境与客户端发现入口守卫 | [Agent-Reach融合.md](references/Agent-Reach融合.md)（[完整渠道](references/Agent-Reach融合.md#完整渠道) / [环境诊断](references/Agent-Reach融合.md#配置诊断与维护) / [入口守卫](references/Agent-Reach融合.md#客户端发现与恢复)） |
 | 失败作用域、日常兜底 vs 维护3轮修复、结果归一化 | [failure-domains.md](references/failure-domains.md) |
 | ego-browser 正式指南加载、lease 与空间收尾 | [ego-space-hooks.md](references/ego-space-hooks.md) |

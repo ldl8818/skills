@@ -61,6 +61,11 @@ class UpdateTests(unittest.TestCase):
         # These lifecycle fixtures are intentionally stand-alone fake binaries.
         # Full package provenance and customization paths are exercised separately.
         self.custom = patch.object(upstream, 'opencli_customizations', return_value=(None, {}))
+        # The synthetic binaries are not a real OpenCLI package; test_adapters.py covers these gates.
+        for name, value in (('fit', {'ok': True, 'problems': [], 'commands': []}), ('active', [])):
+            item = patch.object(upstream.adapters, name, return_value=value)
+            item.start()
+            self.addCleanup(item.stop)
         self.custom.start()
         self.release = {'latest': '2.0.3', 'published_at': '2026-01-01T00:00:00Z',
                         'url': 'https://www.npmjs.com/package/@jackwener/opencli',

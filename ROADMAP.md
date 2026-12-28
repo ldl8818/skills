@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.9.0（独立下载快照仍为 2.8.0）、`skill-manager` 2.11.2、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.0.3，本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
+现役可分发主干为 10 项 Skills（`check` 7.0.0、`push` 1.1.0、`ui` 5.0.0、`write` 5.0.0、`neat-freak` 4.1.0、`luobo-ppt` 1.1.0、`lookup` 2.10.0（独立下载快照仍为 2.8.0）、`skill-manager` 2.11.2、`video-downloader`、`agent-cast` 0.2.0 自管），旧版 `commands/` 目录已彻底退役移除。`lookup` 随包 Agent Reach 1.6.1 源码已更新至 `main@8d9ecc1`（126 文件、14 渠道／40 动作），OpenCLI 托管运行版为 2.2.0（原版，定制由 `lookup/adapters/` 中间层提供），本机 Alibaba OpenCodeReview 已升级至 `v1.14.8`。
 
 ## 进行中
 
@@ -12,7 +12,7 @@
 
 ## 待办
 
-- 升级 OpenCLI 至 2.2.0 并合并本地补丁：处理小红书搜索筛选失效（`filter chip did not become active`）与 YouTube 字幕返回空，X 翻页遇错静默停止一并复核；2.2.0 能否修复尚未验证。
+- MacBook Air 拉取后在 `lookup/` 依次运行 `python3 scripts/upstream.py adapters install --replace` 与 `upgrade opencli`，再跑 `adapters check`；不需要合并补丁。
 - 为 `lookup` 补充独立的多平台图片搜索与校验下载扩展模块（后续阶段按需实现，保持主链路零三方依赖）。
 - MacBook Air 拉取后应用 `lookup` 随包 Agent Reach 1.6.2 快照 `3bf3f00`：在 `lookup/` 运行 `python3 scripts/reach.py prepare` 与 `status` 确认运行环境就绪，并按需验证各客户端新会话自然触发。
 - 独立新会话中自然验证 `ui` 与 `lookup` 的 `ego-lite` 临时验收自动关闭与人工预览同空间复用。
@@ -24,6 +24,7 @@
 
 ## 最近完成
 
+- 2026-12-28 21:30：`lookup` 2.10.0：托管 OpenCLI 由 2.0.3 升级至 2.2.0，并把全部定制改为中间层：`adapters/` 在外面扩展 30 条上游命令，不改、不复制上游文件，原有整文件副本与全部补丁退役。升级流程新增三道保险：中间层未生效即报错、上游改动到相关片段时列出命令并停在原版本、切换后真实请求退化自动回退且不再重试该版本。删除近万行的上游文件与命令台账，改为只核对 lookup 用到的命令；上游新增动作默认不开放、只作提示。同时修复 X 搜索被满意度卡片打断、小红书筛选、YouTube 后台字幕与 B站课程行报错；MCP 新增抖音评论与 B站时间筛选。
 - 2026-12-28 18:30：`lookup` 2.9.0 对齐 MCP 与本地 Skill：新增 `scripts/platform_routes.py` 作为平台动作、筛选、上限与不开放理由的唯一来源，MCP 白名单、参数与能力清单由其派生；补齐 X 最新排序、长文与评论、多平台筛选／翻页、`get_trending`、长文续读、短链展开、`search_web` 时间／域名筛选与 `multi` 聚合；`lookup-mcp.py` 在脚本变化后自动加载并通知客户端，加载失败保留上一可用版本。未发布独立快照。
 - 2026-12-22 14:18：`lookup` 新增抖音分享与长文读取闭环：新增纯解析模块 `scripts/douyin_share.py`（支持链接／`m.douyin.com`／`v.douyin.com` 短链／粘贴分享文案与防插符纯口令，纯口令不外发、不盲搜）、只读浏览器适配器 `adapters/douyin/lookup-read.js`（支持文章页块级正文提取、详情 Markdown／视频元数据读取与综合搜索标题候选，兼容 `www-hj.douyin.com` 双活网关、北京时间格式化与 `secsdk` 等待／异常兜底）及本地 CLI `scripts/douyin_read.py`（含 `--login` 登录交接与显式 `--tikhub` 付费口令查询）；同步接入 MCP `read_url`（含 `douyin_discover`）与 `read_media`、文档和离线回归测试。
 - 2026-12-22 14:12：`skill-manager` 2.11.2 解耦所有权判定与上游参考坐标：`_source_of()` 固定优先级为 `update_policy: frozen` > `source: local` > `github_url` > `unknown`，`_apply_lock()` 不再以 `.skill-lock.json` 旧记录覆盖显式 `local`/`frozen`，`update_skill.py` 拦截 `source: local` 自动覆盖；统一为 `agent-cast` 与 `neat-freak` 补齐 `github_url` 和 `github_ref: main` 作为按需合并上游的参考坐标，消除 `check` 误报。
@@ -45,10 +46,10 @@
 - 2026-11-17 08:59：修正 `check`/`ui` 验证范围规范（遵循项目 CI 政策与局部界面验证边界）。
 - 2026-11-06 22:05：完成 Waza 系（70 源文件）、`neat-freak`（96 源文件）、`luobo-ppt`（114 源文件）与 `lookup` 2.6.2 整仓上游对账升级。
 - 2026-10-30 22:07：完成 `ui` 4.2.1 与 `lookup` 2.6.1 浏览器任务空间生命周期收尾规范，关闭 6 个历史残留空间并补齐 20 项生命周期回归。
-- 2026-10-30 14:50：`lookup` 2.6.0 新增小红书笔记原生 ego Page 执行与字段裁剪（复用 OpenCLI 注册表与错误校验）。
 
 ## 最近验证
 
+- 2026-12-28 21:30：Mac Mini 验收 `lookup` 2.10.0 中间层：Python 29 个测试文件、Node 78 项通过，`selftest.sh` 40 通过／0 失败／3 跳过；隔离演练 2.0.3 → 2.2.0 用时 9 秒、无需合并、可回退，带旧副本的机器同样通过。真机六类只读请求通过，X 按互动排序与单帖原图下载通过；用录制数据对比新旧输出，X 归档／书签／喜欢／时间线、小红书与 YouTube、B站命令一致。未实测：X 书签文件夹、列表成员、列表帖子与长文（本账号无可用数据）；X 关注与列表的写操作未接入中间层。回退到 2.0.3 时公众号与小红书搜索会明确报错。
 - 2026-12-28 18:30：Mac Mini 验收 `lookup` 2.9.0：MCP 单测 65 项、契约 11 项、抖音 15 项及搜索相关定向单测通过，`selftest.sh` 40 通过／0 失败／3 跳过，平台表与已装 OpenCLI 2.0.3 一致；真实 stdio 会话实测 X 最新搜索／长文／评论／用户帖／趋势、B站、V2EX、HN、`multi` 等可用，并用脚本副本实测热加载、坏文件回退与恢复。限制：小红书搜索筛选失败，YouTube 字幕未取到成功样本，Reddit 被站点 403，公众号原文遇验证码即停止；小红书／抖音／B站用户列表、雪球及 `xhslink.com` 未经 MCP 真机验证，WebCodex 端到端未验。
 - 2026-12-22 14:18：Mac Mini 验收 `lookup` 抖音分享与长文读取：`test_douyin_share.py`、`test_lookup_mcp.py`、`test_search_routes_contract.py` 与 `test_douyin_article.mjs` 全通过，`verify_frozen.py --repo .`、`git diff --check`、`CLAUDE.md` 软链与公开红线扫描全通过；本机同步 `~/.opencli/clis/douyin/lookup-read.js` 后真机实测纯口令拦截、`--discover` 搜索及真实抖音作品链接经 `www-hj.douyin.com` 双活网关读取成功（`created` 北京时间、去签名封面正常）。限制：本次缺少真实 `douyin.com/article/<id>` 直链，真机 `article_dom` 实测与 `--tikhub` 付费口令路径未运行。
 - 2026-12-22 14:12：Mac Mini 验收 `skill-manager` 2.11.2 与自管 Skill 上游参考字段统一：`skill-manager/tests` 174 项全通过（含新增 4 项来源优先级、lock 隔离与更新保护测试，去 `SKILL_MANAGER_HOME` 环境覆盖复跑）、`verify_frozen.py --repo .`（5 项）、`git diff --check` 与公开红线扫描全通过；本机实测 `list_skills.py` 显示 `agent-cast`／`neat-freak` 为 `本地 (KKKKhazix/khazix-skills)`、`scan_and_check.py --include-frozen` 消除误报、`update_skill.py agent-cast` 安全拦截并提示参考上游。

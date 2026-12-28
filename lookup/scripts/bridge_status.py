@@ -61,7 +61,7 @@ def inspect_bridge(context):
         if not binary:
             return "opencli_missing", "unknown"
         package = json.loads((Path(binary).resolve().parents[2] / "package.json").read_text())
-        if package["name"] != upstream.PACKAGE or package["version"] not in ("2.0.2", "2.0.3"):
+        if package["name"] != upstream.PACKAGE or not upstream.supported(package["version"]):
             return "unsupported_version", "unknown"
         profile = context["profile"]
         return classify(fetch_status(profile), profile, package["version"])

@@ -291,8 +291,11 @@ def recover_baseline(store, dependency, scope_name, source, provenance, label='b
     return {'status': 'baseline_recovered', 'scope': scope_name, 'directory': str(root)}
 
 
-def restart(store, dependency):
-    """Re-snapshot changed local inputs without discarding any prior evidence."""
+def restart(store, dependency, deployed=()):
+    """Re-snapshot changed local inputs without discarding any prior evidence.
+
+    `deployed` names clis files that lookup installs itself; they are not local edits.
+    """
     root, request = load(store, dependency)
     assert_inputs(root, request, check_live=False)
     scopes = []
@@ -312,6 +315,8 @@ def restart(store, dependency):
                 effective = Path(temporary)
                 copy_source(area / 'base', effective)
                 copy_source(scope['live'], effective)
+                for name in deployed:
+                    (effective / name).unlink(missing_ok=True)
                 # Persist the new effective source until create has consumed it.
                 item['local'] = root / 'replanned-overlay'
                 replace_source(effective, item['local'])

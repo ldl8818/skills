@@ -415,6 +415,8 @@ class PlatformParityTests(unittest.TestCase):
             (("reddit", "q", 3, "latest", "day"), {"community": "test"},
              ["reddit", "search", "q", "--limit", "3", "--sort", "new", "--time", "day", "--subreddit", "test", *window]),
             (("bilibili", "q", 3), {"page": 2}, ["bilibili", "search", "q", "--limit", "3", "--page", "2", *window]),
+            (("bilibili", "q", 3), {"time_range": "week"},
+             ["bilibili", "search", "q", "--limit", "3", "--within-days", "7", *window]),
             (("hackernews", "q", 3, "latest"), {}, ["hackernews", "search", "q", "--limit", "3", "--sort", "date", "-f", "json"]),
         ]
         for args, kwargs, expected in cases:
@@ -462,6 +464,8 @@ class PlatformParityTests(unittest.TestCase):
         self.assertEqual(len(out["data"]), 9)  # nested rows are not cut at the top-level limit
         out, argv = self.call(m.read_comments, "https://www.youtube.com/watch?v=abcdefghijk", 2, True)
         self.assertEqual((out["error"], argv), ("UNSUPPORTED_FILTER", []))
+        _, argv = self.call(m.read_comments, "https://www.douyin.com/video/7000000000000000000", 2, rows=[{"text": "a"}, {"text": "b"}])
+        self.assertEqual(argv[0][:7], ["douyin", "comments", "7000000000000000000", "--limit", "2", "--timeout", "25"])
 
     def test_x_article_is_read_behind_a_bare_link_post(self):
         post = {"id": "7", "url": "https://x.com/a/status/7", "author": "a", "text": "https://t.co/abc",

@@ -1,4 +1,6 @@
-// Local OpenCLI 2.0.2 adapter support. Counts absent from the source stay unknown.
+// Interaction counts of Xiaohongshu notes. A count absent from the source stays null, never 0.
+export const XHS_METRICS = ['likes', 'collects', 'comments', 'shares'];
+
 export function normalizeXhsCount(value, zeroLabels = []) {
     if (value?.__v_isRef === true) value = value.value;
     if (typeof value !== 'string' && typeof value !== 'number') return null;
@@ -26,13 +28,6 @@ export function readXhsCardCount(card) {
     const specific = card.querySelector('.like-wrapper .count, .like-count');
     const generic = specific ? [] : [...card.querySelectorAll('.count')];
     return normalizeXhsCount((specific || (generic.length === 1 ? generic[0] : null))?.textContent, ['赞', '点赞', '收藏', '评论']);
-}
-
-export function mapXhsSearchMetrics(count, sort) {
-    const metrics = { likes: null, collects: null, comments: null, shares: null };
-    const field = sort === 'most-collected' ? 'collects' : sort === 'most-commented' ? 'comments' : 'likes';
-    metrics[field] = normalizeXhsCount(count);
-    return metrics;
 }
 
 export function readXhsNoteMetrics(noteId, scope, states) {
@@ -69,6 +64,19 @@ export function readXhsNoteMetrics(noteId, scope, states) {
     return { ...values, metric_sources: sources };
 }
 
+/** Remember the counts of every note entry in a list, under each ID the entry carries. */
+export function collectNotes(entries, notes) {
+    for (const entry of entries.flat(Infinity)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const card = entry.noteCard ?? entry.note_card ?? entry;
+        const info = card.interactInfo ?? card.interact_info ?? entry.interactInfo ?? entry.interact_info ?? {};
+        for (const id of [card.noteId, card.note_id, card.id, entry.noteId, entry.note_id, entry.id]) {
+            if (id) notes.set(String(id), extractXhsMetrics(info));
+        }
+    }
+}
+
+/** The same functions as text, for scripts that run inside the page. */
 export const XHS_ENGAGEMENT_SOURCE = [
     normalizeXhsCount, extractXhsMetrics, readXhsCardCount, readXhsNoteMetrics,
 ].map(fn => fn.toString()).join('\n');

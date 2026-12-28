@@ -2,17 +2,17 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.9.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
+用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.10.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
 ![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
 
 ### 你能直接感受到的几个好处
 
 - **免费优先，不花冤枉钱**：纯 API / CLI 查询直接走零成本或免费额度通道，内置 `scripts/web-search.py` 一份 `search.env` 管起 AnySearch、腾讯元宝 WSA、豆包、Exa、Tavily 五路 Key 通道，外加 Keenable、DuckDuckGo、Bing、Wikipedia 四路免 Key 通道（跨进程频控与 429／验证码冷却，绝不绕过验证码），按微信生态、普通国内、海外技术三条清晰路线逐级降级（详见上方架构图）。选路顺序只写在 `scripts/search_routes.py` 一处，MCP `search_web` 与 `multi` 自动派生，文档与架构图源由契约测试逐条比对。全部 9 路统一走 `scripts/quota_guard.py` 防扣费门禁（预占 → 请求 → 结算、配置只许调严、持久开关 `guard disable/enable` 与一键查账 `quota all`）：服务端 402 硬停的 AnySearch / Tavily / Exa 默认余量 `0` 用满免费额度；后付费风险的腾讯元宝默认留极小安全垫 `3`（实时查官方余量）、豆包按月总次数 `500` 留安全垫 `5`；配了 Key 的 Keenable 按月 100,000 次免费额计数，一旦响应标记动用付费余额即永久熔断。`multi` 可并发多源搜索并按 URL 去重，默认精简输出、完整结果落本地归档，需要深读时 `read --ids` 零成本读回。
-- **主流平台一套打通，入口不打架**：完整融合 Agent Reach（14 个原生渠道、40 个动作）与 OpenCLI（170 个站点、1,289 条公开命令，托管兼容至 2.0.3），并把竞争 Skill 留在自动发现之外。公众号、小红书、X / Twitter、YouTube、B站、抖音、V2EX、Reddit 都能直接一句话查。
+- **主流平台一套打通，入口不打架**：完整融合 Agent Reach（14 个原生渠道、40 个动作）与 OpenCLI（170 多个站点），并把竞争 Skill 留在自动发现之外。公众号、小红书、X / Twitter、YouTube、B站、抖音、V2EX、Reddit 都能直接一句话查。
 - **静默拿重点，不乱开浏览器**：小红书笔记、B站字幕支持同入口 ego 原生执行并按需裁剪字段，省时间也省 Token；确需浏览器做动态读取或本地 UI 验收时按任务独立管理生命周期，用完自动关闭标签页。
 - **网站改版不卡死日常思路**：日常查资料碰到平台改版失效（排除登录、风控、断连），允许先切 `ego-lite` 兜底 1 次把结果交给你，顺带标出失效动作；只有明确要修适配器时才进入最多 3 轮维护修复（见 [失败作用域与兜底](references/failure-domains.md#适配器修复与浏览器兜底)）。登录、验证码和风控一律交接人工（见 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复)）。
-- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 449 项 Python + 91 项 Node 离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
+- **本地、云端都能复用，有测试兜底**：除本地 Skill 外，一键就能启动 9 工具白名单只读 MCP Server；内置 496 项 Python + 111 项 Node 离线单元测试、`scripts/selftest.sh` 一键体检，以及支持保留本地定制补丁的 `lookup update` / `lookup upgrade`。
 
 > 浏览器选路规则：本地 UI 开发与验收优先使用当前桌面客户端内置浏览器面板，无可用面板或能力不足时用 `ego-lite`；其他确需浏览器的任务统一按 [浏览器选路「操作前选路」](references/浏览器选路.md#操作前选路) 核实后走 `ego-lite`，不可用时报告阻塞，不切 Chrome 或其他浏览器。完整能力见 [Agent Reach 融合](references/Agent-Reach融合.md) 与 [OpenCLI 融合](references/OpenCLI融合.md)，选路见 [任务选路](references/任务选路.md)。
 
@@ -20,7 +20,7 @@
 
 直接描述要找什么、时间范围和期望结果即可，不必先指定工具。lookup 负责选择路径和核验证据，实际读取由下面列出的工具完成；工具与账号需要在当前环境可用。
 
-历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；当前 2.9.0 变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
+历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；OpenCLI 2.2.0 另复验了 X、小红书、YouTube、B站与公众号的中间层命令（明细见 ROADMAP）；其余变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
 
 | 类别 | 可以直接提出的请求 | 调用的能力 | 已验证范围与使用条件 |
 |---|---|---|---|
@@ -44,7 +44,7 @@
 | 平台与请求示例 | 可调用的路径 | 已真实验证 | 依赖环境或尚未完整验证 |
 |---|---|---|---|
 | 公众号：找一篇讲 AI 记忆机制的文章并总结。 | <!-- search-route:weixin -->腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
-| X：看看最近两天某工具的讨论，附作者、时间和原帖。 | OpenCLI 搜索、thread／download等适用动作，按缺口补证 | 两类搜索、原 thread 动作与单帖原图下载 | thread包含回复，须按作者和回复关系区分；单帖下载的2.0.2补丁与覆盖见执行参考。完整作者时间线和评论全量仍未逐一验收。 |
+| X：看看最近两天某工具的讨论，附作者、时间和原帖。 | OpenCLI 搜索、thread／download等适用动作，按缺口补证 | 两类搜索、原 thread 动作与单帖原图下载 | thread包含回复，须按作者和回复关系区分；单帖下载取原图的本地补丁见执行参考。完整作者时间线和评论全量仍未逐一验收。 |
 | 小红书：读这篇笔记，并下载它的全部图片。 | 优先 OpenCLI search／note／download，按实际动作缺口换路 | 新版搜索布局修复后返回5条候选，同一笔记正文与6张图片经 CLI 复验 | 新布局需定向 override；历史 `SECURITY_BLOCK` 不代表当前所有动作失效，当前挑战仍停止相关操作。依赖指定 Profile 登录态与完整访问链接。 |
 | B站：找最新教程，说明视频实际讲了什么。 | OpenCLI、可选 bili-cli、Ego Lite | OpenCLI 取得685段字幕，浏览器核对及最新发布排序通过 | 字幕需能获取且语义可靠；未逐一验证全部 CLI 动作，也未完整观看全部画面。 |
 | YouTube：总结这个视频，列出关键观点的时间点。 | yt-dlp、OpenCLI transcript；无可靠字幕时按需转写 | 同一视频的117段字幕读取通过，另有跨语言字幕核对 | 依赖字幕轨道、网络和工具运行时；自动字幕与人工字幕均需质量核对。无字幕视频需要可用 ASR，字幕结论不覆盖全片视觉。 |
@@ -151,7 +151,7 @@ flowchart TB
 
 职责、加载与新候选准入统一见 [任务选路.md](references/任务选路.md#职责与加载边界)。lookup 保留一个通用入口，底层工具负责执行；有竞争性的通用路由 Skill 不同时加入自动发现，上游包与原始描述保持完整。
 
-OpenCLI 独立于 Agent，当前验证基线为正式版2.0.2；入口版本范围、本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander 或自行管理 daemon；薄入口保留明确 Profile、总等待预算、认证范围与清理选项，并为已验证动作选择原生执行及裁剪输出。版本升级须核对实际命令与受影响场景。
+OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上游文件的 [中间层](references/opencli-windows.md#中间层适配)；入口版本范围、本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander 或自行管理 daemon；薄入口保留明确 Profile、总等待预算、认证范围与清理选项，并为已验证动作选择原生执行及裁剪输出。版本升级须核对实际命令与受影响场景。
 
 ## 本体与上游更新
 

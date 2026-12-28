@@ -6,13 +6,14 @@ that says which read-only actions the MCP offers, how tool parameters translate 
 and why every remaining read action stays local. lookup_mcp.py derives its allowlist, argument
 building, validation and capability report from it.
 
-tests/test_platform_routes_contract.py fails when a read action in the bundled OpenCLI registry
-snapshot is neither exposed nor listed in LOCAL_ONLY. `python3 scripts/platform_routes.py --check`
-compares the table with the *installed* OpenCLI (actions, options, choices) and runs in selftest.
+What upstream adds is not exposed until someone adds it here. `python3 scripts/platform_routes.py --check`
+compares the table with the *installed* OpenCLI: it fails when something the table uses is gone and
+lists new actions and options for a decision. selftest and every OpenCLI upgrade run the same comparison.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
@@ -71,20 +72,21 @@ SEARCH: dict[str, Action] = {
     "x": Action("twitter", "search", 50, since_operator=True, options={"author": "--from"}, choices={
         "sort": _opt("--product", relevance="top", popular="top", latest="live"),
         "content_type": _opt("--has", image="images", video="videos"),
-    }, unused=frozenset({"filter", "exclude", "top-by-engagement"})),
+    }, unused=frozenset({"type", "filter", "exclude", "coverage", "top-by-engagement"})),
     "xiaohongshu": Action("xiaohongshu", "search", 50, choices={
         "sort": _opt("--sort", relevance="comprehensive", popular="most-liked", latest="latest"),
         "time_range": _opt("--publish-time", day="day", week="week"),
         "content_type": _opt("--note-type", image="image", video="video"),
-    }, unused=frozenset({"scope", "location"})),
+    }, unused=frozenset({"type", "scope", "location"})),
     "weixin": Action("weixin", "search", 10, paged=True),
     "youtube": Action("youtube", "search", 50, choices={
         "sort": _opt("--sort", relevance="relevance", popular="views", latest="date"),
         "time_range": _opt("--upload", day="today", week="week", month="month", year="year"),
         "content_type": _opt("--type", video="video", channel="channel", playlist="playlist"),
-    }),
+    }, unused=frozenset({"partial"})),
     "bilibili": Action("bilibili", "search", 50, paged=True, choices={
         "content_type": _opt("--type", video="video", user="user"),
+        "time_range": _opt("--within-days", day="1", week="7", month="30", year="365"),
     }),
     "douyin": Action("douyin", "search", 30),
     "reddit": Action("reddit", "search", 50, options={"community": "--subreddit"}, choices={
@@ -98,10 +100,12 @@ SEARCH: dict[str, Action] = {
 }
 
 COMMENTS: dict[str, Action] = {
-    "x": Action("twitter", "thread", 50, unused=frozenset({"top-by-engagement"})),
+    "x": Action("twitter", "thread", 50, unused=frozenset({"sort", "coverage", "top-by-engagement"})),
     "xiaohongshu": Action("xiaohongshu", "comments", 50, replies=((), ("--with-replies", "true"))),
     "youtube": Action("youtube", "comments", 50),
     "bilibili": Action("bilibili", "comments", 50, unused=frozenset({"parent", "top"})),
+    "douyin": Action("douyin", "comments", 50, fixed=("--timeout", "25"),
+                     unused=frozenset({"replies", "min-replies"})),
     "reddit": Action("reddit", "read", 50, replies=(("--depth", "1"), ("--depth", "3")), unused=frozenset(
         {"sort", "replies", "max-length", "expand-more", "expand-rounds", "allow-partial"})),
     "v2ex": Action("v2ex", "replies", 50, browser=False),
@@ -111,7 +115,7 @@ COMMENTS: dict[str, Action] = {
 
 USER_POSTS: dict[str, Action] = {
     "x": Action("twitter", "tweets", 50, target=r"[A-Za-z0-9_]{1,15}",
-                unused=frozenset({"page-delay", "top-by-engagement"})),
+                unused=frozenset({"page-delay", "coverage", "expand-urls", "top-by-engagement"})),
     "douyin": Action("douyin", "user-videos", 20, fixed=("--with_comments", "false"),
                      target=r"[A-Za-z0-9_][A-Za-z0-9_-]{9,127}", unused=frozenset({"comment_limit"})),
     "xiaohongshu": Action("xiaohongshu", "user", 50, fixed=("--timeout", "25"), target=r"[a-fA-F0-9]{24}"),
@@ -177,17 +181,18 @@ LOCAL_ONLY: dict[str, dict[str, str]] = {
                                  "lists", "notifications", "timeline", "whoami"), _PRIVATE),
                 **dict.fromkeys(("collection", "followers", "following", "list-members", "list-tweets", "profile"),
                                 _NICHE), "download": _WRITES},
-    "xiaohongshu": {**dict.fromkeys(("feed", "liked", "notifications", "saved", "whoami"), _PRIVATE),
+    "xiaohongshu": {**dict.fromkeys(("feed", "liked", "notifications", "saved", "user-following", "whoami"), _PRIVATE),
                     **dict.fromkeys(("creator-note-detail", "creator-notes", "creator-notes-summary",
                                      "creator-profile", "creator-stats", "draft-open", "drafts"), _CREATOR),
-                    "download": _WRITES},
+                    **dict.fromkeys(("live-comments", "suggest", "user-info"), _NICHE), "download": _WRITES},
     "youtube": {**dict.fromkeys(("feed", "history", "subscriptions", "watch-later", "whoami"), _PRIVATE),
-                "playlist": _NICHE},
-    "bilibili": {**dict.fromkeys(("dynamic", "feed", "feed-detail", "following", "history", "me", "whoami"),
+                "channel-videos": "the exposed channel action already lists recent uploads", "playlist": _NICHE},
+    "bilibili": {**dict.fromkeys(("dynamic", "feed", "feed-detail", "following", "history", "me", "watch-later", "whoami"),
                                  _PRIVATE),
-                 "creator-stats": _CREATOR, "download": _WRITES, "ranking": _NICHE, "summary": _NICHE},
+                 "creator-stats": _CREATOR, "download": _WRITES,
+                 **dict.fromkeys(("danmaku", "ranking", "summary", "user-info"), _NICHE)},
     "douyin": {**dict.fromkeys(("activities", "collections", "drafts", "hashtag", "location", "profile", "stats",
-                                "videos"), _CREATOR), "whoami": _PRIVATE},
+                                "videos"), _CREATOR), "mix": _NICHE, "whoami": _PRIVATE},
     "reddit": {**dict.fromkeys(("frontpage", "home", "saved", "subscribed", "upvoted", "whoami"), _PRIVATE),
                **dict.fromkeys(("hot", "subreddit-info", "user", "user-comments"), _NICHE)},
     "weixin": {"download": _WRITES, "drafts": _CREATOR},
@@ -240,15 +245,20 @@ def used_options(action: Action) -> set[str]:
     return names
 
 
-def check_site(site: str, commands: list[dict]) -> list[str]:
-    """Compare one site's installed command registry with this table."""
+def undecided(commands) -> list[str]:
+    """Read actions of our sites that upstream has and this table neither exposes nor explains. Not exposed by default."""
+    known = set(ALLOWED) | {(site, name) for site, names in LOCAL_ONLY.items() for name in names}
+    sites = {site for site, _ in ALLOWED}
+    keys = {tuple(c["command"].split(" ", 1)) for c in commands if c.get("access") == "read" and " " in c["command"]}
+    return sorted("/".join(key) for key in keys - known if key[0] in sites)
+
+
+def check_site(site: str, commands: list[dict]) -> tuple[list[str], list[str]]:
+    """Compare one site's installed commands with this table: (what is broken, what upstream added)."""
     problems = []
+    added = [f"{name}: new read action" for name in undecided({**c, "command": f"{site} {c['name']}"} for c in commands)]
     by_name = {c["name"]: c for c in commands}
-    exposed = {name for s, name in ALLOWED if s == site}
-    reads = {name for name, c in by_name.items() if c.get("access") == "read"}
-    for name in sorted(reads - exposed - set(LOCAL_ONLY.get(site, {}))):
-        problems.append(f"{site}/{name}: new read action; expose it or give a LOCAL_ONLY reason")
-    for name in sorted(exposed):
+    for name in sorted(name for s, name in ALLOWED if s == site):
         command = by_name.get(name)
         if command is None or command.get("access") != "read":
             problems.append(f"{site}/{name}: exposed action is missing or no longer read-only")
@@ -258,30 +268,29 @@ def check_site(site: str, commands: list[dict]) -> list[str]:
         used = set().union(*(used_options(a) for a in variants))
         known = used.union(*(a.unused for a in variants))
         problems += [f"{site}/{name}: option --{o} no longer exists" for o in sorted(used - set(options))]
-        problems += [f"{site}/{name}: option --{o} is not mapped or listed as unused"
-                     for o in sorted(set(options) - known)]
+        added += [f"{site}/{name}: new option --{o}" for o in sorted(set(options) - known)]
         for action in variants:
             for values in action.choices.values():
                 for option, value in values.values():
                     allowed = options.get(option[2:], {}).get("choices")
                     if allowed and value not in allowed:
                         problems.append(f"{site}/{name}: {option} no longer accepts {value}")
-    return problems
+    return problems, added
 
 
-def check_installed() -> list[str]:
+def check_installed() -> tuple[list[str], list[str]]:
     runner = Path(__file__).resolve().with_name("opencli-run.mjs")
-    problems = []
-    for site in sorted({site for site, _ in ALLOWED}):
+
+    def check(site):
         run = subprocess.run(["node", str(runner), site, "--help", "-f", "json"],
                              capture_output=True, text=True, timeout=30)
         try:
-            commands = json.loads(run.stdout)["commands"]
+            return check_site(site, json.loads(run.stdout)["commands"])
         except (ValueError, KeyError, TypeError):
-            problems.append(f"{site}: command registry unavailable")
-            continue
-        problems += check_site(site, commands)
-    return problems
+            return [f"{site}: command registry unavailable"], []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(check, sorted({site for site, _ in ALLOWED})))
+    return [p for problems, _ in results for p in problems], [a for _, added in results for a in added]
 
 
 def _self_check() -> None:
@@ -300,6 +309,6 @@ _self_check()
 if __name__ == "__main__":
     if sys.argv[1:] != ["--check"]:
         sys.exit("usage: platform_routes.py --check")
-    found = check_installed()
-    print("\n".join(found) or "platform routes match the installed OpenCLI")
-    sys.exit(1 if found else 0)
+    broken, new = check_installed()
+    print("\n".join([*broken, *(f"not exposed: {item}" for item in new)]) or "platform routes match the installed OpenCLI")
+    sys.exit(1 if broken else 0)

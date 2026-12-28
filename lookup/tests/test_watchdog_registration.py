@@ -33,7 +33,7 @@ class Registration(unittest.TestCase):
             for name in ("config/autoloop.json", "scripts/watchdog_registration.py",
                          "scripts/bridge_watchdog.py", "scripts/bridge_status.py",
                          "scripts/opencli-health.sh", "scripts/opencli-profile.mjs",
-                         "scripts/upstream.py", "scripts/customization.py",
+                         "scripts/upstream.py", "scripts/customization.py", "scripts/adapters.py",
                          "scripts/self_update.py", "scripts/owned_process.py"):
                 (cwd / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / name, cwd / name)
@@ -52,7 +52,7 @@ class Registration(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\nexit 99\n")
             binary.chmod(0o700)
-            (home / "pkg/package.json").write_text('{"name":"@jackwener/opencli","version":"2.0.3"}')
+            (home / "pkg/package.json").write_text('{"name":"@jackwener/opencli","version":"2.9.1"}')
             (home / ".local/bin").mkdir()
             (home / ".local/bin/opencli").symlink_to(binary)
             # Only replace HTTP transport. Refuse anything except the one pinned GET.
@@ -71,7 +71,7 @@ class Fake:
     def close(self): pass
     def read(self, size):
         ready = os.environ.get("FIXTURE") != "busy"
-        return json.dumps(dict(ok=True, daemonVersion="2.0.3", contextId="fixture",
+        return json.dumps(dict(ok=True, daemonVersion="2.9.1", contextId="fixture",
             extensionConnected=ready, profileRequired=False, profileDisconnected=not ready,
             profiles=[dict(contextId="fixture",extensionConnected=True)] if ready else [],
             sessionLeases=[],siteSlots=[],pending=1)).encode()

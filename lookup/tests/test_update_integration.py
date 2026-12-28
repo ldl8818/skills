@@ -58,12 +58,12 @@ class IntegratedUpdateTests(unittest.TestCase):
         executable.chmod(0o700)
         self.assertEqual(upstream.read_version(str(executable), 'agent-reach'), '1.6.0')
 
-    def test_opencli_candidate_cannot_skip_the_complete_registry_gate(self):
+    def test_opencli_candidate_cannot_skip_the_needed_commands_gate(self):
         response = types.SimpleNamespace(stdout=json.dumps({'ok':True,'data':{'commands':[],'total':0}}))
         with patch.object(upstream, 'read_version', return_value='2.0.2'), \
              patch.object(upstream, 'command', return_value='opencli-browser'), \
              patch.object(upstream.subprocess, 'run', return_value=response):
-            with self.assertRaisesRegex(upstream.MaintenanceError, 'OPENCLI_COMPLETE_CONTRACT_CHANGED'):
+            with self.assertRaisesRegex(upstream.MaintenanceError, 'OPENCLI_CONTRACT_CHANGED'):
                 upstream.qualify('/synthetic/opencli', '2.0.2')
 
     def test_native_upgrade_reintroduced_skill_is_preserved_outside_discovery(self):

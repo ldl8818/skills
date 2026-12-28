@@ -32,6 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 _review_spec = importlib.util.spec_from_file_location('lookup_customization', Path(__file__).with_name('customization.py'))
 customization = importlib.util.module_from_spec(_review_spec)
 _review_spec.loader.exec_module(customization)
+_adapter_spec = importlib.util.spec_from_file_location('lookup_adapters', Path(__file__).with_name('adapters.py'))
+adapters = importlib.util.module_from_spec(_adapter_spec)
+_adapter_spec.loader.exec_module(adapters)
 _self_spec = importlib.util.spec_from_file_location('lookup_self_update', Path(__file__).with_name('self_update.py'))
 self_update = importlib.util.module_from_spec(_self_spec)
 _self_spec.loader.exec_module(self_update)
@@ -471,7 +474,7 @@ def qualify(binary, version, env=None):
     guide = command([str(binary), 'skills', 'read', 'opencli-browser', '-f', 'plain'], env=env)
     if not guide.strip() or 'opencli-browser' not in guide:
         raise MaintenanceError('EXECUTION_GUIDE_UNAVAILABLE')
-    complete = full_opencli_contract(binary, env)
+    registry = opencli_contract(binary, env)
     providers = json.loads((ROOT / 'references/providers.json').read_text())
     checked, absent = [], []
     for action in providers['actions'].values():
@@ -502,10 +505,10 @@ def qualify(binary, version, env=None):
     if not checked:
         raise MaintenanceError('NO_CONTRACTS_CHECKED')
     return {'contracts': checked, 'conditional_absent': absent, 'business_verified': False,
-            'complete_registry': complete}
+            'registry': registry}
 
 
-def full_opencli_contract(binary, env=None):
+def opencli_contract(binary, env=None):
     script = ROOT / 'scripts/opencli-source.py'
     if not script.is_file():
         return None
@@ -515,7 +518,7 @@ def full_opencli_contract(binary, env=None):
     try:
         return source.contract(binary, env=env)
     except Exception as error:
-        raise MaintenanceError('OPENCLI_COMPLETE_CONTRACT_CHANGED: ' + str(error)) from error
+        raise MaintenanceError('OPENCLI_CONTRACT_CHANGED: ' + str(error)) from error
 
 
 def isolated_qualification(binary, version):
@@ -523,7 +526,10 @@ def isolated_qualification(binary, version):
     # must never run against the user's real HOME.
     with tempfile.TemporaryDirectory(prefix='lookup-qualification-') as temporary:
         env = dict(os.environ, HOME=temporary, CI='1')
-        return qualify(binary, version, env=env)
+        adapters.deploy(home=temporary)
+        validation = qualify(binary, version, env=env)
+        validation['adapters'] = len(adapters.active(binary, home=temporary))
+        return validation
 
 
 def prepare_candidate(store, release):
@@ -656,6 +662,15 @@ def customization_gate(store, dependency, target, scopes):
     return customization.pending(store, dependency)
 
 
+def personal_files(path):
+    """A live directory without the adapters lookup deploys and refreshes by itself."""
+    state = customization.files(path)
+    if Path(path) == adapters.live_directory():
+        for name in adapters.owned():
+            state.pop(name, None)
+    return state
+
+
 def opencli_customizations(store, current, candidate):
     package = opencli_package(current['binary'])
     baseline = opencli_baseline(store, current['current'])
@@ -668,6 +683,9 @@ def opencli_customizations(store, current, candidate):
         effective = Path(temporary) / 'clis'
         customization.copy_source(baseline / 'clis', effective)
         customization.copy_source(Path.home() / '.opencli/clis', effective)
+        # lookup's own adapters are deployed from this repository, not merged.
+        for name in adapters.owned():
+            (effective / name).unlink(missing_ok=True)
         empty = Path(temporary) / 'empty'
         empty.mkdir()
         scopes.extend([
@@ -676,7 +694,7 @@ def opencli_customizations(store, current, candidate):
             {'name': 'plugins', 'live': Path.home() / '.opencli/plugins', 'base': empty, 'upstream': empty},
         ])
         result = customization_gate(store, 'opencli', candidate['version'], scopes)
-    guards = {str(s['live']): customization.files(s['live']) for s in scopes}
+    guards = {str(s['live']): personal_files(s['live']) for s in scopes}
     return result, guards
 
 
@@ -685,20 +703,76 @@ def reviewed_outputs(review):
     return {scope['name']: root / str(index) / 'merged' for index, scope in enumerate(request['scopes'])}
 
 
+RELATIVE_IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]""")
+
+
+def with_local_imports(merged, names):
+    """Add every module the shadowed adapters import; they load from the override directory."""
+    root = Path(merged).resolve()
+    found, pending = set(), [name for name in names if (root / name).is_file()]
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        if not name.endswith(('.js', '.mjs')):
+            continue
+        for target in RELATIVE_IMPORT.findall((root / name).read_text()):
+            path = Path(os.path.normpath((root / name).parent / target))
+            if not path.is_relative_to(root) or not path.is_file():
+                raise MaintenanceError('ADAPTER_IMPORT_MISSING:' + name + ':' + target)
+            pending.append(path.relative_to(root).as_posix())
+    return sorted(found)
+
+
 def override_output(merged, upstream, destination):
-    """Only differences need shadowing; absorbed adapters disappear from overrides."""
+    """Shadow only differences and the modules they import; absorbed adapters disappear."""
     incoming, source = customization.files(merged), customization.files(upstream)
     removed = source.keys() - incoming.keys()
     if removed:
         raise MaintenanceError('ADAPTER_REMOVAL_REQUIRES_PACKAGE_ADAPTATION')
     Path(destination).mkdir(parents=True, exist_ok=True)
-    for name in customization.differences(source, incoming):
+    for name in with_local_imports(merged, customization.differences(source, incoming)):
         path = Path(destination) / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(merged) / name, path)
 
 
+def live_requests(store, names=None):
+    # Tests and CI use their own state directory and have no signed-in browser.
+    return {} if os.environ.get('CI') or store.root != state_root() else adapters.live(names)
+
+
 def update(store, dependency, automatic=False, retry=False):
+    result = switch_version(store, dependency, automatic=automatic, retry=retry)
+    if dependency != 'opencli' or result.get('status') != 'updated':
+        return result
+    # A site that is down or signed out fails before and after alike, so only requests that
+    # worked on the old version can show a regression.
+    before = result.pop('live_before', {})
+    working = [name for name, item in before.items() if item['ok']]
+    after = live_requests(store, working) if working else {}
+    failed = [name for name in working if not after.get(name, {}).get('ok')]
+    if failed:
+        after.update(live_requests(store, failed))
+        failed = [name for name in failed if not after.get(name, {}).get('ok')]
+    result['live'] = {'before': before, 'after': after}
+    if not failed:
+        return result
+    remember_failure(store, result['current'])
+    return {**result, 'status': 'failed', 'reason': 'LIVE_REGRESSION', 'regressions': failed,
+            'rollback': rollback(store)}
+
+
+def remember_failure(store, version):
+    """Automatic updates do not try this version again."""
+    with store.lock('state'):
+        state = store.read('state.json')
+        state.setdefault('failed_versions', []).append(version)
+        store.write('state.json', state)
+
+
+def switch_version(store, dependency, automatic=False, retry=False):
     if dependency in ('agent-reach', 'ego-browser'):
         if automatic:
             raise MaintenanceError('AUTOMATION_NOT_SUPPORTED')
@@ -766,6 +840,15 @@ def update(store, dependency, automatic=False, retry=False):
                     candidate['validation'] = isolated_qualification(candidate['binary'], candidate['version'])
             else:
                 candidate = prepare_candidate(store, release)
+            fit = adapters.fit(candidate['binary'])
+            if fit['problems']:
+                # Only these commands need a look; everything else already fits the new version.
+                review = {'status': 'manual_review', 'dependency': dependency, 'reason': 'ADAPTERS_NEED_REVIEW',
+                          'target': candidate['version'], 'candidate': candidate['binary'],
+                          'problems': fit['problems'], 'current_preserved': True}
+                transaction.update(status='manual_review', candidate=candidate, review=review)
+                store.write('transaction.json', transaction)
+                return review
             review, guards = opencli_customizations(store, current, candidate)
             package_guard = next((path for path in guards
                                   if Path(current['binary']).resolve().is_relative_to(Path(path).resolve())), None)
@@ -786,13 +869,15 @@ def update(store, dependency, automatic=False, retry=False):
                     root, request, _ = review
                     clis_index = next(i for i, s in enumerate(request['scopes']) if s['name'] == 'clis')
                     override_output(outputs['clis'], root / str(clis_index) / 'upstream', home / '.opencli/clis')
+                    adapters.deploy(home=home)
                     customization.copy_source(outputs['plugins'], home / '.opencli/plugins')
                     candidate['validation'] = qualify(candidate['binary'], candidate['version'],
                                                        env=dict(os.environ, HOME=str(home), CI='1'))
             transaction.update(status='qualified', candidate=candidate)
             store.write('transaction.json', transaction)
+            live_before = live_requests(store)
             with store.lock('usage', blocking=False):
-                if any(customization.files(path) != value for path, value in guards.items()):
+                if any(personal_files(path) != value for path, value in guards.items()):
                     raise MaintenanceError('CUSTOMIZATION_CHANGED_DURING_UPDATE')
                 if automatic and store.read('state.json').get('policies', {}).get(dependency) != 'auto':
                     raise MaintenanceError('AUTO_AUTHORIZATION_CHANGED')
@@ -819,7 +904,7 @@ def update(store, dependency, automatic=False, retry=False):
                                 output = area / 'overrides'
                                 override_output(outputs['clis'], area / 'upstream', output)
                             customization.replace_source(output, scope['live'])
-                            restores[-1]['expected'] = customization.files(scope['live'])
+                            restores[-1]['expected'] = personal_files(scope['live'])
                         active['customization_recovery'] = restores
                         active['customization_review'] = str(root)
                     store.write('active.json', active)
@@ -836,16 +921,14 @@ def update(store, dependency, automatic=False, retry=False):
                                         'binary': candidate['binary']})
             return {'status': 'updated', 'dependency': dependency, 'current': candidate['version'],
                     'validation': candidate['validation'], 'system_installation_changed': False,
+                    'live_before': live_before,
                     'customizations': 'reviewed' if review else 'no_local_differences'}
         except Exception as error:
-            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError)) else type(error).__name__
+            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__
             transaction.update(status='deferred' if code == 'DEPENDENCY_BUSY' else 'failed', error=code)
             store.write('transaction.json', transaction)
             if code != 'DEPENDENCY_BUSY':
-                with store.lock('state'):
-                    state = store.read('state.json')
-                    state.setdefault('failed_versions', []).append(release['latest'])
-                    store.write('state.json', state)
+                remember_failure(store, release['latest'])
             return {'status': transaction['status'], 'error': code, 'current_preserved': store.read('active.json') == before}
 
 
@@ -1326,7 +1409,7 @@ def native_update(store, dependency, retry=False):
             observe(store, dependency, after)
             return result
         except BaseException as error:
-            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError)) else type(error).__name__
+            code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__
             if dependency == 'agent-reach':
                 try:
                     failed = recovery / 'failed-environment'
@@ -1376,7 +1459,7 @@ def update_all(store, automatic=False, retry=False):
             results.append({'dependency': dependency, **result})
         except (MaintenanceError, OSError, ValueError) as error:
             results.append({'dependency': dependency, 'status': 'failed',
-                            'error': str(error) if isinstance(error, (MaintenanceError, customization.ReviewError)) else type(error).__name__})
+                            'error': str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError)) else type(error).__name__})
     return {'status': 'batch', 'results': results}
 
 
@@ -1468,7 +1551,7 @@ def rollback(store):
                 != recovery.get('source_fingerprint')):
             raise MaintenanceError('ROLLBACK_TARGET_CHANGED')
         for entry in active.get('customization_recovery', []):
-            if customization.files(entry['live']) != entry.get('expected'):
+            if personal_files(entry['live']) != entry.get('expected'):
                 raise MaintenanceError('CUSTOMIZATION_CHANGED_BEFORE_ROLLBACK')
         area = Path(tempfile.mkdtemp(prefix='rollback-exchange-', dir=store.root))
         restores, applied = [], []
@@ -1476,11 +1559,11 @@ def rollback(store):
             for index, entry in enumerate(active.get('customization_recovery', [])):
                 snapshot = area / str(index)
                 customization.copy_source(entry['live'], snapshot)
-                if (customization.files(snapshot) != entry['expected']
-                        or customization.files(entry['live']) != entry['expected']):
+                if (customization.files(snapshot) != customization.files(entry['live'])
+                        or personal_files(entry['live']) != entry['expected']):
                     raise MaintenanceError('CUSTOMIZATION_CHANGED_BEFORE_ROLLBACK')
                 restores.append({'live': entry['live'], 'snapshot': snapshot})
-            if any(customization.files(entry['live']) != entry['expected']
+            if any(personal_files(entry['live']) != entry['expected']
                    for entry in active.get('customization_recovery', [])):
                 raise MaintenanceError('CUSTOMIZATION_CHANGED_BEFORE_ROLLBACK')
             for entry, restore in zip(active.get('customization_recovery', []), restores):
@@ -1511,6 +1594,30 @@ def rollback(store):
         return {'status': 'rolled_back', 'current': current['current']}
 
 
+def adapters_command(store, action, binary=None, replace=False):
+    binary = binary or resolve_opencli(store)
+    if not binary:
+        raise MaintenanceError('OPENCLI_NOT_INSTALLED')
+    if action == 'live':
+        results = adapters.live()
+        return {'status': 'ok' if all(item['ok'] for item in results.values()) else 'failed', 'live': results}
+    if action == 'check':
+        report = adapters.fit(binary)
+        hidden = adapters.shadows(binary)
+        return {'status': 'ok' if report['ok'] and not hidden else 'failed',
+                'commands': len(report['commands']), 'problems': report['problems'], 'hidden_by': hidden}
+    with store.lock('maintenance', blocking=False), store.lock('usage', blocking=False):
+        result = adapters.install(store, binary, replace=replace)
+        if result['moved']:
+            # The moved copies belonged to this version; a rollback keeps the current adapters instead.
+            state = store.read('active.json')
+            if state.get('customization_recovery'):
+                state['customization_recovery'] = [entry for entry in state['customization_recovery']
+                                                   if Path(entry['live']) != adapters.live_directory()]
+                store.write('active.json', state)
+        return result
+
+
 def use(store, expected, args, native=False, node=None):
     with store.lock('usage', shared=True):
         binary = resolve_opencli(store)
@@ -1528,6 +1635,8 @@ def use(store, expected, args, native=False, node=None):
             check = subprocess.run([node, selector], capture_output=True, timeout=5)
             if check.returncode or json.loads(check.stdout).get('profile') != profile:
                 raise MaintenanceError('OPENCLI_PROFILE_REJECTED')
+        site = next((arg for arg in args if not arg.startswith('-')), '')
+        adapters.ensure(store, binary, site)
         if native:
             return owned_process.call([node, str(ROOT / 'scripts/opencli-dispatch.mjs'), binary, *args])
         return owned_process.call([binary, *args])
@@ -1643,6 +1752,11 @@ def main(argv=None, human=False):
     item.add_argument('--scope')
     item.add_argument('--source', help='Verified original upstream URL for a recovered baseline')
     sub.add_parser('resolve')
+    item = sub.add_parser('adapters', help="Install or verify lookup's OpenCLI adapters")
+    item.add_argument('step', choices=('install', 'check', 'live'),
+                      help='install: deploy and prove they load; check: offline fit; live: real read-only requests')
+    item.add_argument('--binary', help='Check another OpenCLI, e.g. an upgrade candidate')
+    item.add_argument('--replace', action='store_true', help='Move whole-file stock copies to a backup first')
     sub.add_parser('ego-use').add_argument('binary')
     for name in ('use', 'native-use'):
         item = sub.add_parser(name)
@@ -1694,6 +1808,10 @@ def main(argv=None, human=False):
             result = {'notices': notices(store, args.dependencies)}
         elif args.action == 'policy':
             result = policy(store, args.dependency, args.mode)
+        elif args.action == 'adapters':
+            if args.binary and args.step != 'check':
+                raise MaintenanceError('BINARY_IS_FOR_CHECK_ONLY')
+            result = adapters_command(store, args.step, args.binary, args.replace)
         elif args.action == 'rollback':
             result = rollback(store)
         elif args.action == 'review':
@@ -1702,7 +1820,7 @@ def main(argv=None, human=False):
                 if args.restart:
                     if args.accept or args.baseline or args.upstream:
                         raise MaintenanceError('REVIEW_ACTIONS_ARE_EXCLUSIVE')
-                    result = customization.restart(review_store, args.dependency)
+                    result = customization.restart(review_store, args.dependency, deployed=adapters.owned())
                 elif args.baseline or args.upstream:
                     if args.accept or (args.baseline and args.upstream) or not args.scope or not args.source:
                         raise MaintenanceError('BASELINE_SCOPE_AND_SOURCE_REQUIRED')
@@ -1726,7 +1844,7 @@ def main(argv=None, human=False):
         print(human_result(result) if human else json.dumps(result, ensure_ascii=False))
         return 1 if result_failed(result) else 0
     except (MaintenanceError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, self_update.SourceError)) else type(error).__name__
+        code = str(error) if isinstance(error, (MaintenanceError, customization.ReviewError, adapters.AdapterError, self_update.SourceError)) else type(error).__name__
         result = {'status': 'error', 'error': code}
         if args.action in ('update', 'upgrade') and args.dependency:
             result['dependency'] = args.dependency

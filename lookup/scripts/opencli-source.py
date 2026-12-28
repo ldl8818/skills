@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Verify complete pinned OpenCLI sources and read original guides on demand."""
+"""Read original OpenCLI guides from the pinned source and check the commands lookup needs."""
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -14,8 +13,13 @@ import tempfile
 import time
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import adapters  # noqa: E402
+import platform_routes  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'upstream'
+GUIDES = ('opencli-adapter-author', 'opencli-autofix', 'opencli-browser', 'opencli-usage')
 
 
 class SourceError(RuntimeError):
@@ -30,16 +34,11 @@ def metadata():
     return json.loads((SOURCE / 'opencli.json').read_text())
 
 
-def source_files(payload, manifest, kind='source'):
-    record = manifest if kind == 'source' else manifest['package']
-    expected = record['archive_sha256'] if kind == 'source' else record['sha256']
-    if sha256(payload) != expected:
+def source_files(payload, manifest):
+    """Unpack in memory. The archive digest pins every file in it."""
+    if sha256(payload) != manifest['archive_sha256']:
         raise SourceError('archive_changed')
-    if kind == 'package' and ('sha512-' + base64.b64encode(hashlib.sha512(payload).digest()).decode()
-                              != record['integrity']):
-        raise SourceError('package_integrity_changed')
-    files, inventory = {}, {}
-    total = 0
+    files, total = {}, 0
     with tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz') as archive:
         for member in archive.getmembers():
             path = PurePosixPath(member.name)
@@ -52,14 +51,7 @@ def source_files(payload, manifest, kind='source'):
             total += member.size
             if total > 128 * 1024 * 1024:
                 raise SourceError('source_too_large')
-            name = PurePosixPath(*path.parts[1:]).as_posix()
-            if name in files:
-                raise SourceError('duplicate_source_member')
-            data = archive.extractfile(member).read()
-            files[name] = data
-            inventory[name] = {'sha256': sha256(data), 'size': len(data), 'mode': member.mode}
-    if inventory != record['files']:
-        raise SourceError('source_inventory_changed')
+            files[PurePosixPath(*path.parts[1:]).as_posix()] = archive.extractfile(member).read()
     return files
 
 
@@ -105,10 +97,21 @@ def cached_files(manifest):
     return files
 
 
-def contract(binary, capabilities=None, env=None):
-    """Check all baseline public commands without invoking a site or browser."""
-    capabilities = capabilities or json.loads((SOURCE / 'opencli-capabilities.json').read_text())
-    expected = {**capabilities['site_commands'], **capabilities['builtin_commands']}
+def needed():
+    """Every OpenCLI command lookup itself runs or extends, with the access it relies on."""
+    providers = json.loads((ROOT / 'references/providers.json').read_text())
+    commands = {spec['command']: spec['required_access'] for action in providers['actions'].values()
+                for spec in action['providers'] if spec.get('type') == 'opencli' and spec.get('status') == 'active'}
+    commands.update({'/'.join(key): 'read' for key in platform_routes.ALLOWED})
+    own = {'/'.join(path.relative_to(adapters.SOURCE).with_suffix('').parts) for path in adapters.SOURCE.glob('*/*.js')}
+    for name in adapters.commands():
+        commands.setdefault(name, None)
+    return {name.replace('/', ' '): access for name, access in commands.items() if name not in own}
+
+
+def contract(binary, expected=None, env=None):
+    """Check the commands lookup needs, without invoking a site or browser. Others may come and go."""
+    expected = needed() if expected is None else expected
     found, offset = {}, 0
     deadline = time.monotonic() + 60
     for _ in range(100):
@@ -117,6 +120,10 @@ def contract(binary, capabilities=None, env=None):
             raise SourceError('registry_deadline_exceeded')
         result = subprocess.run([str(binary), 'list', '--limit', '100', '--offset', str(offset), '-f', 'json'],
                                 env=env, text=True, capture_output=True, timeout=min(15, remaining), check=True)
+        # OpenCLI only warns when a local adapter cannot load, then silently runs the built-in one.
+        broken = [line for line in (getattr(result, 'stderr', '') or '').splitlines() if 'Failed to load module' in line]
+        if broken:
+            raise SourceError('adapter_load_failed: ' + broken[0].split('Failed to load module', 1)[1].strip())
         response = json.loads(result.stdout)
         if response.get('ok') is not True or not isinstance(response.get('data'), dict):
             raise SourceError('registry_invalid')
@@ -137,56 +144,48 @@ def contract(binary, capabilities=None, env=None):
     else:
         raise SourceError('registry_pagination_incomplete')
     missing = sorted(set(expected) - found.keys())
-    access_changed = sorted(name for name, item in expected.items() if name in found
-                            and item.get('access') in ('read', 'write')
-                            and item['access'] != found[name].get('access'))
+    access_changed = sorted(name for name, access in expected.items() if name in found
+                            and access and access != found[name].get('access'))
     if missing or access_changed:
         raise SourceError(json.dumps({'missing_commands': missing, 'access_changed': access_changed}))
-    guides = sorted(name for name in capabilities.get('skills', {}) if name.startswith('opencli-'))
-    if guides:
-        result = subprocess.run([str(binary), 'skills', 'list', '-f', 'json'], env=env, text=True,
-                                capture_output=True, timeout=15, check=True)
-        response = json.loads(result.stdout)
-        if response.get('ok') is not True or not isinstance(response.get('data'), list):
-            raise SourceError('skill_registry_invalid')
-        available = {item['name'] for item in response['data']}
-        if set(guides) - available:
-            raise SourceError('bundled_guides_missing:' + ','.join(sorted(set(guides) - available)))
-        for name in guides:
-            result = subprocess.run([str(binary), 'skills', 'read', name, '-f', 'plain'], env=env,
-                                    text=True, capture_output=True, timeout=15, check=True)
-            if not result.stdout.strip() or 'name: ' + name not in result.stdout:
-                raise SourceError('bundled_guide_invalid:' + name)
-    return {'ok': True, 'baseline_commands': len(expected), 'actual_commands': len(found),
-            'extra_commands': sorted(found.keys() - expected.keys()), 'bundled_guides': guides,
-            'business_verified': False}
+    result = subprocess.run([str(binary), 'skills', 'list', '-f', 'json'], env=env, text=True,
+                            capture_output=True, timeout=15, check=True)
+    response = json.loads(result.stdout)
+    if response.get('ok') is not True or not isinstance(response.get('data'), list):
+        raise SourceError('skill_registry_invalid')
+    absent = set(GUIDES) - {item['name'] for item in response['data']}
+    if absent:
+        raise SourceError('bundled_guides_missing:' + ','.join(sorted(absent)))
+    for name in GUIDES:
+        result = subprocess.run([str(binary), 'skills', 'read', name, '-f', 'plain'], env=env,
+                                text=True, capture_output=True, timeout=15, check=True)
+        if not result.stdout.strip() or 'name: ' + name not in result.stdout:
+            raise SourceError('bundled_guide_invalid:' + name)
+    return {'ok': True, 'needed_commands': len(expected), 'actual_commands': len(found),
+            'undecided_reads': platform_routes.undecided(found.values()), 'business_verified': False}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    item = sub.add_parser('verify', help='Verify a complete local source or npm archive, offline')
-    item.add_argument('--archive', type=Path, required=True)
-    item.add_argument('--kind', choices=('source', 'package'), default='source')
     sub.add_parser('fetch', help='Cache complete pinned official sources; does not install or execute them')
     item = sub.add_parser('reference', help='Read one original source document without registering its Skill')
     item.add_argument('path', help='Exact source path, e.g. skills/opencli-usage/SKILL.md')
-    item = sub.add_parser('contract', help='Check complete paginated public command registry')
+    item = sub.add_parser('contract', help='Check that an installed OpenCLI has every command lookup needs')
     item.add_argument('--binary', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         manifest = metadata()
-        if args.action == 'reference' and (args.path not in manifest['files'] or not args.path.endswith('.md')):
+        if args.action == 'reference' and not (args.path.startswith(('docs/', 'skills/')) and args.path.endswith('.md')):
             raise SourceError('unknown_reference')
         if args.action == 'contract':
             with tempfile.TemporaryDirectory(prefix='lookup-opencli-contract-') as temporary:
                 env = dict(os.environ, HOME=temporary, OPENCLI_CONFIG_DIR=str(Path(temporary) / 'config'), CI='1')
                 result = contract(args.binary, env=env)
         else:
-            files = (source_files(args.archive.read_bytes(), manifest, args.kind)
-                     if args.action == 'verify' else cached_files(manifest))
+            files = cached_files(manifest)
             if args.action == 'reference':
-                if args.path not in files or not args.path.endswith('.md'):
+                if args.path not in files:
                     raise SourceError('unknown_reference')
                 print('lookup execution reference. Routing, permissions, fees, retries and resource ownership '
                       'follow lookup. Original source follows; its triggers are not active.\n')

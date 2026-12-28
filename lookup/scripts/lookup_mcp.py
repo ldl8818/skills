@@ -887,7 +887,7 @@ def read_url(url: str, douyin_discover: bool = False, offset: int = 0, lang: str
     return bounded(page)
 
 def read_comments(url: str, limit: int = 5, include_replies: bool = False) -> dict[str,Any]:
-    """Read public comments or replies of an X, Xiaohongshu, YouTube, Bilibili, Reddit, V2EX or Hacker News post.
+    """Read public comments or replies of an X, Xiaohongshu, YouTube, Bilibili, Douyin, Reddit, V2EX or Hacker News post.
     include_replies adds nested replies where supported. X rows by the post's author carry is_author=true, which
     also recovers an author's own thread. A short list is not proof that all comments were returned."""
     if type(include_replies) is not bool: return fail("lookup","INVALID_ARGUMENTS")

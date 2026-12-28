@@ -279,7 +279,10 @@ class OpenCLIMergeTests(unittest.TestCase):
                         patch.object(upstream, 'latest', return_value={
                             'latest': '2.0.3', 'published_at': '2026-01-01T00:00:00Z',
                             'url': 'https://www.npmjs.com/package/@jackwener/opencli'}),
-                        patch.object(upstream, 'prepare_candidate', side_effect=self.candidate)]
+                        patch.object(upstream, 'prepare_candidate', side_effect=self.candidate),
+                        # The synthetic binaries are not a real OpenCLI package; test_adapters.py covers these gates.
+                        patch.object(upstream.adapters, 'fit', return_value={'ok': True, 'problems': [], 'commands': []}),
+                        patch.object(upstream.adapters, 'active', return_value=[])]
         for item in self.patches:
             item.start()
 
@@ -336,6 +339,29 @@ class OpenCLIMergeTests(unittest.TestCase):
         self.assertEqual(upstream.rollback(self.store)['status'], 'rolled_back')
         self.assertEqual(override.read_text(), 'custom adapter\n')
 
+    def test_override_brings_the_unchanged_modules_it_imports(self):
+        for tree in (self.old, self.new):
+            write(tree, 'clis/sample/helper.js', "import '../_shared/base.js';\nexport const helper = 1;\n")
+            write(tree, 'clis/_shared/base.js', 'export const base = 1;\n')
+            write(tree, 'clis/sample/unrelated.js', 'export const unrelated = 1;\n')
+        shutil.copytree(self.old, self.local, dirs_exist_ok=True)
+        custom = "import { helper } from './helper.js';\nimport x from '@jackwener/opencli/registry';\n"
+        write(self.home/'.opencli/clis', 'sample/read.js', custom)
+        write(self.new, 'clis/sample/read.js', 'new upstream adapter\n')
+        self.assertEqual(upstream.update(self.store, 'opencli')['status'], 'manual_review')
+        self.seal('clis', 'sample/read.js', 'preserved', custom)
+        self.assertEqual(upstream.update(self.store, 'opencli')['status'], 'updated')
+        self.assertEqual(sorted(review.files(self.home/'.opencli/clis')),
+                         ['_shared/base.js', 'sample/helper.js', 'sample/read.js'])
+
+    def test_override_with_an_unresolvable_import_is_rejected(self):
+        merged, source = self.base/'merged', self.base/'source'
+        source.mkdir()
+        for target in ('./missing.js', '../../outside.js'):
+            write(merged, 'sample/read.js', f"import '{target}';\n")
+            with self.assertRaisesRegex(upstream.MaintenanceError, 'ADAPTER_IMPORT_MISSING'):
+                upstream.override_output(merged, source, self.base/'live')
+
     def test_concurrent_customization_change_rejects_activation(self):
         write(self.local, 'feature.py', 'custom\n')
         upstream.update(self.store, 'opencli')
@@ -354,6 +380,17 @@ class OpenCLIMergeTests(unittest.TestCase):
         self.assertEqual(upstream.update(self.store, 'opencli')['status'], 'updated')
         package = upstream.opencli_package(upstream.resolve_opencli(self.store))
         self.assertEqual((package/'feature.py').read_text(), 'later user change\n')
+
+    def test_replanning_leaves_out_the_adapters_lookup_deploys(self):
+        name = upstream.adapters.owned()[0]
+        live = self.home / '.opencli/clis'
+        write(live, 'sample/read.js', 'custom adapter\n')
+        write(live, name, 'deployed by lookup\n')
+        self.assertEqual(upstream.update(self.store, 'opencli')['status'], 'manual_review')
+        for deployed, expected in (((), True), (upstream.adapters.owned(), False)):
+            root = Path(review.restart(self.store, 'opencli', deployed=deployed)['directory'])
+            self.assertTrue((root / '1/local/sample/read.js').is_file())
+            self.assertEqual((root / '1/local' / name).is_file(), expected)
 
     def test_clean_package_updates_without_semantic_review(self):
         result = upstream.update(self.store, 'opencli')

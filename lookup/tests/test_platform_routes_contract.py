@@ -1,4 +1,4 @@
-"""The MCP must not fall behind the local Skill: every read action is exposed or excluded with a reason."""
+"""The MCP must not fall behind the local Skill: every action the Skill relies on is exposed or excluded with a reason."""
 import importlib.util
 import json
 import os
@@ -15,16 +15,6 @@ import platform_routes as R
 
 
 class PlatformRoutesContract(unittest.TestCase):
-    def test_every_registry_read_action_has_a_decision(self):
-        registry = json.loads((LOOKUP / "upstream/opencli-capabilities.json").read_text(encoding="utf-8"))["site_commands"]
-        for site in {site for site, _ in R.ALLOWED}:
-            reads = {k.split(" ", 1)[1] for k, v in registry.items() if k.split(" ", 1)[0] == site and v["access"] == "read"}
-            exposed = {name for s, name in R.ALLOWED if s == site}
-            self.assertEqual(reads - exposed - set(R.LOCAL_ONLY[site]), set(), f"{site}: undecided read actions")
-            for name in exposed:
-                access = registry.get(f"{site} {name}", {}).get("access", "read")  # local adapters are not in the snapshot
-                self.assertEqual(access, "read", f"{site}/{name}")
-
     def test_skill_ledger_actions_are_exposed_or_excluded(self):
         ledger = json.loads((LOOKUP / "references/providers.json").read_text(encoding="utf-8"))
         for action in ledger["actions"].values():
@@ -54,16 +44,22 @@ class PlatformRoutesContract(unittest.TestCase):
             return [{"name": n, "access": "read", "command_options": [
                 {"name": o, **({"choices": ["relevance", "date"]} if o == "sort" else {})}
                 for a in R.ALLOWED.values() if a.key == ("hackernews", n) for o in R.used_options(a) | a.unused]} for n in names]
-        self.assertEqual(R.check_site("hackernews", registry()), [])
+        self.assertEqual(R.check_site("hackernews", registry()), ([], []))
         search = names.index(action.name)
         def drift(change):
-            commands = registry(); change(commands); return " ".join(R.check_site("hackernews", commands))
-        self.assertIn("new read action", drift(lambda c: c.append({"name": "brand-new", "access": "read"})))
-        self.assertIn("not mapped", drift(lambda c: c[search]["command_options"].append({"name": "since"})))
-        self.assertIn("no longer exists", drift(lambda c: c[search].update(command_options=[])))
-        self.assertIn("no longer read-only", drift(lambda c: c[search].update(access="write")))
-        self.assertIn("no longer accepts date", drift(lambda c: next(
-            o for o in c[search]["command_options"] if o["name"] == "sort").update(choices=["relevance"])))
+            commands = registry(); change(commands); return R.check_site("hackernews", commands)
+        # Additions stay closed and are only reported; losing something in use is a problem.
+        self.assertEqual(drift(lambda c: c.append({"name": "brand-new", "access": "read"})),
+                         ([], ["hackernews/brand-new: new read action"]))
+        self.assertEqual(drift(lambda c: c[search]["command_options"].append({"name": "since"})),
+                         ([], ["hackernews/search: new option --since"]))
+        for expected, change in {
+                "no longer exists": lambda c: c[search].update(command_options=[]),
+                "no longer read-only": lambda c: c[search].update(access="write"),
+                "no longer accepts date": lambda c: next(
+                    o for o in c[search]["command_options"] if o["name"] == "sort").update(choices=["relevance"])}.items():
+            with self.subTest(expected=expected):
+                self.assertIn(expected, " ".join(drift(change)[0]))
 
 
 class LiveReload(unittest.TestCase):
