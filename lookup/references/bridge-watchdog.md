@@ -32,7 +32,7 @@ agent-autoloop runs lookup-bridge-watchdog
 
 ## 判据与限制
 
-[健康入口](../scripts/opencli-health.sh) 的 `--status-only` 只查本机受支持的 OpenCLI 2.x 的原绑定状态。普通 doctor 可能替换共享 daemon，巡检不调用它。版本不一致、响应矛盾、缺证据均不恢复。连接正常只证明原 Bridge 已连接，不能证明平台业务可用。
+[健康入口](../scripts/opencli-health.sh) 的 `--status-only` 只查本机 OpenCLI 的原绑定状态。普通 doctor 可能替换共享 daemon，巡检不调用它。版本不一致、响应矛盾、缺证据均不恢复。连接正常只证明原 Bridge 已连接，不能证明平台业务可用。
 
 [巡检脚本](../scripts/bridge_watchdog.py) 以独占锁拦住 lookup 受管请求，检查共享任务、命令、原应用身份与启动参数，要求原应用已隐藏且除默认空白主窗口（`id: 0`、无任务、未固定、至多一个空白新标签页）外没有任何 TaskSpace 或用户页面；若原应用未运行，则额外确认无残留 `ego lite` / `ego-browser` 进程且无未关闭共享租约。两次空闲检查间等待 10 秒让原连接自愈，退出或拉起前再查绑定、进程与前台。启动使用 `open -g -j` 并在新实例就绪后调用 `NSRunningApplication.hide` 保持隐藏后台，避免重启后落入前台状态。另一个已连接的 Profile 也会阻止恢复。共享锁只覆盖使用同一状态目录的受管调用。外部直接使用浏览器的程序不受本锁约束，最后一次检查与退出请求无法跨应用原子化。若退出不成功或复检失败，保留现场，不强杀。浏览器已退出且重开前状态改变时可能需要人工重开。
 

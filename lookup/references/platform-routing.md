@@ -26,7 +26,7 @@
 | YouTube | yt-dlp 搜索、人工／自动字幕；按需 OpenCLI transcript、已配置 ASR | 字幕参考 [youtube-subtitles.md](youtube-subtitles.md)；元数据、字幕、口播和画面分别标记 |
 | 小红书 | OpenCLI `xiaohongshu/search / note / comments / download` | 保留搜索结果中的完整可访问 URL、`xsec_token`／`xsec_source`；不能删参数后用裸 ID 盲读；search 失败不禁用 note／download |
 | B站 | bili-cli 搜索／详情；OpenCLI 搜索／字幕；按需音频转写 | 搜索、字幕、音频是不同动作；实际结果缺时间时不能证明最新 |
-| 公众号 | 搜索：<!-- search-route:weixin -->`yuanbao` → `anysearch` → OpenCLI `weixin/search` → `ego-lite`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时优先 OpenCLI Browser 解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
+| 公众号 | 搜索：<!-- search-route:weixin -->`yuanbao` → `anysearch` → OpenCLI `weixin/search` → `ego-lite`；明确保存时优先 `weixin/download` | 搜狗中转链不是文章地址；必要时在 `ego-lite` 的 Space 内解析跳转，再用适用动作取得正文／素材；验实际文件，见 [weixin-article.md](weixin-article.md) |
 | Douyin | [分享与长文](#抖音分享与长文)走 `douyin/lookup-read`，普通视频保留 `douyin/search`、`douyin/detail` 和 `user-videos` | 详情或播放地址不等于转写；完整口播按 [字幕与音频参考](youtube-subtitles.md#完整音频转写)；下载落盘与多模态逐字稿交 `video-downloader`；缺少发布时间不证明最近；不可见互动数保持未知 |
 
 具体参数从当前命令帮助读取；必要合约由台账与 selftest 核对，不在本文重复保存平台命令清单。
@@ -48,7 +48,7 @@ OpenCLI 使用 [已确认的 ego-lite 连接绑定](opencli-windows.md#profile-�
 ## 时效与内容
 
 - X 的热门与实时排序不同。用户问最近时，使用支持的实时参数并核对逐条时间；某人最近发帖选用户帖子动作，不把首页推荐流当该用户时间线。
-- B站或 Douyin 的当前命令不支持所需排序／时间范围，或实际结果没有发布时间时，先核对其他适用专用动作及现有适配器能否补齐，按 [修复规则](failure-domains.md#适配器修复与浏览器兜底) 处理。可用 OpenCLI Browser 观察页面筛选与时间来辅助适配；通过兜底门槛后才转 ego-browser 接口在 ego-lite 抓取。展开实际筛选菜单，核对排序和时间选中状态，并按 [目标内容等待](动态页面读取.md#目标内容与等待) 等待结果刷新；悬停／点击回执、选中标签或仍显示的旧卡片不能证明筛选完成。逐条核对返回项时间；声称取全还须检查分页或结束标记。综合结果可能包含图文，不一概当视频；缺少日期时不能用热度或搜索窗口猜发布时间。
+- B站或 Douyin 的当前命令不支持所需排序／时间范围，或实际结果没有发布时间时，先核对其他适用专用动作及现有适配器能否补齐，按 [修复规则](failure-domains.md#适配器修复与浏览器兜底) 处理。可在 `ego-lite` 的 Space 内观察页面筛选与时间来辅助适配；通过兜底门槛后才转 ego-browser 接口在 ego-lite 抓取。展开实际筛选菜单，核对排序和时间选中状态，并按 [目标内容等待](动态页面读取.md#目标内容与等待) 等待结果刷新；悬停／点击回执、选中标签或仍显示的旧卡片不能证明筛选完成。逐条核对返回项时间；声称取全还须检查分页或结束标记。综合结果可能包含图文，不一概当视频；缺少日期时不能用热度或搜索窗口猜发布时间。
 - 小红书优先保留完整访问 URL 到 `access_url`；用于显示或去重的 URL 不能覆盖它。仅有裸 ID 时通过搜索／feed／原始分享链接恢复合法定位信息。
 - 用户只要几个讨论观点，完整短帖即可构成证据；需要整串讨论、长文、上下文或评论时才追加对应动作。截断片段与搜索摘要不能代表全文。
 - 视频结果先标明 `metadata / subtitles / asr / visual`。字幕或 ASR 能支持口播摘要；讲解界面、演示结果或画面细节需要实际画面证据。拿不到时只完成可证明的部分，不换成另一个视频冒充原目标。

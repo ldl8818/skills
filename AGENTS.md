@@ -41,6 +41,7 @@ skills/
 - **`lookup` 搜索路由单源**：搜索 API 先后顺序只在 `lookup/scripts/search_routes.py` 定义，MCP `search_web` 与 `multi` 由它派生；文档与架构图源（`lookup/assets/src/`）中的路由链带 `search-route` 隐藏标记，由 `lookup/tests/test_search_routes_contract.py` 校验。改顺序先改该模块、再同步全部标记行并重渲染架构图，不在 MCP 或文档里另写顺序。
 - **`lookup` 平台能力单源**：MCP 开放哪些平台动作、筛选参数和上限，只在 `lookup/scripts/platform_routes.py` 定义；本地 Skill 新增只读动作时，在该表开放或于 `LOCAL_ONLY` 写明理由；上游新增的动作默认不开放，由 `selftest.sh` 与升级结果列出待定项。不在 `lookup_mcp.py` 另写平台清单。
 - **`lookup` 的 OpenCLI 定制只进中间层**：不改、不复制上游文件，不写补丁；全部放 `lookup/adapters/<site>/lookup.js`，写法与检查命令见 `lookup/references/opencli-windows.md#中间层适配`。代码与文档不按 OpenCLI 具体版本号分支或计数。
+- **`lookup` 需要页面的 OpenCLI 命令只在自有 Space 内执行**：由 `lookup/scripts/opencli-space.mjs` 与 runner 强制，`lookup/tests/test_opencli_space.mjs` 会检查有没有脚本绕开；不新增经扩展开窗口、指定 CDP 地址或按版本号放行的旁路。
 - **改动验收分层**：代码、Hook 或路由变更须跑对应单测与定向场景验证；安装／迁移路径须在干净 HOME 实跑受影响流程；纯文档变更须完成公开红线扫描、相对链接核对与 `CLAUDE.md` 软链检查。
 
 ## 项目红线

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {join} from 'node:path';
 import {EventEmitter} from 'node:events';
-import {usesSpace, relay, openSpaceEndpoint} from '../scripts/opencli-space.mjs';
+import {usesSpace, relay, openSpaceEndpoint, sweep} from '../scripts/opencli-space.mjs';
 
 // Synthetic ego and OpenCLI: no browser, network, account or installed package.
 const area = fs.realpathSync(fs.mkdtempSync('/tmp/lookup-space-test-'));
@@ -105,6 +105,19 @@ test('events reach the client before the result of the command that caused them'
   while (!sent.some(m => m.id)) await new Promise(resolve => setTimeout(resolve, 5));
   socket.emit('close'); await running;
   assert.deepEqual(sent.map(m => m.method ?? m.id), ['Page.loadEventFired', 7]);
+});
+
+test('stale directories are cleared unless a lease may still own an open Space', () => {
+  const make = (name, files) => { for (const [file, body] of Object.entries(files)) write(join(area, 'sweep', name, file), body); };
+  make('lookup-space-aaaaaa', {cli: ''});
+  make('lookup-space-bbbbbb', {'lease.json': '{}'});
+  make('lookup-space-cccccc', {'lease.json': '{}', 'receipt.json': '{"status":"closed"}'});
+  make('lookup-space-dddddd', {'receipt.json': 'broken'});
+  make('unrelated-aaaaaa', {cli: ''});
+  sweep(join(area, 'sweep'));
+  assert.equal(fs.readdirSync(join(area, 'sweep')).length, 5, 'recent directories stay');
+  sweep(join(area, 'sweep'), Date.now() + 1000);
+  assert.deepEqual(fs.readdirSync(join(area, 'sweep')).sort(), ['lookup-space-bbbbbb', 'lookup-space-dddddd', 'unrelated-aaaaaa']);
 });
 
 test('no code path can open a page outside a Space', () => {

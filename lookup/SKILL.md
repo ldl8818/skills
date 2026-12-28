@@ -4,7 +4,7 @@ description: "全网搜索（元宝/AnySearch/豆包/Exa/Tavily 免费优先）�
 when_to_use: "小红书、推特、Twitter、X、YouTube、抖音、Douyin、B站、Bilibili、公众号、ego-lite、ego-browser、全网搜索、联网搜索、查官方资料、查库文档、Context7、读这个链接、平台搜索与评论、招聘与职位、行情与 RSS、在线字幕与播客转写、配置或诊断联网工具、OpenCLI 能力与适配器或插件维护、操作网页、选择浏览器、验收本地页面、web search、read URL、browser automation、lookup update、lookup upgrade、更新 lookup、更新 lookup 上游"
 dispatch_intent: "统一承接全网搜索、主流平台内容检索与浏览器任务，按成本分层默认免费优先选路并核验证据；指定视频链接下载落盘与多模态逐字稿预处理交给 video-downloader；已安装 skill-manager 时，lookup 本体与上游更新由 skill-manager 发起并委派自身维护器，未安装时由 lookup 直接承接更新维护并保留终端入口。"
 metadata:
-  version: "2.10.0"
+  version: "2.11.0"
   source: local
 ---
 
@@ -43,8 +43,8 @@ metadata:
 1. **明确目标与证据**：区分搜索列表、正文、评论、字幕、画面、交互或 UI 验收，以及时间范围。已有材料足够时不重复联网；指定视频落盘与多模态逐字稿直接交 `video-downloader`。
 2. **直接选通道**：用户指定环境／官方 API 优先；否则按上表 `T0 → T1 → T2` 选通道。**纯 CLI／API／MCP 查询直接执行，不走浏览器选路**；确需打开、接管或导航浏览器时，先按 [浏览器选路](references/浏览器选路.md#操作前选路) 核实。
 3. **执行与登录交接**：
-   - OpenCLI 动作必须经 `scripts/opencli-run.mjs` 执行（自动使用托管版本并固定已确认的 `ego-lite` 绑定，**不直接运行裸 `opencli`**）；参数以 `opencli-run.mjs <site> <cmd> --help -f json` 为准。
-   - 动作返回 `AUTH_REQUIRED` 或已知未登录时，停止自动抓取，按 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复) 在原绑定 `ego-lite` 交接用户手动登录，恢复后回到原 CLI。
+   - OpenCLI 动作必须经 `scripts/opencli-run.mjs` 执行（自动使用托管版本；不需要页面的直接取，需要页面的自动在 `ego-lite` 新建 Space、沿用已登录账号、用完只关该 Space；**不直接运行裸 `opencli`，不用 `opencli browser`**）；参数以 `opencli-run.mjs <site> <cmd> --help -f json` 为准。
+   - 动作返回 `AUTH_REQUIRED` 或已知未登录时，停止自动抓取，按 [登录准备与恢复](references/opencli-windows.md#登录准备与恢复) 用 `node scripts/ego-login.mjs <登录地址>` 在 `ego-lite` 的 Space 内交接用户手动登录，恢复后回到原 CLI。
 4. **失败与兜底（日常模式 vs 维护模式）**：
    - **日常查询模式（默认）**：先按 [失败作用域](references/failure-domains.md#作用域) 排除 `AUTH_REQUIRED`／`SECURITY_BLOCK`／`BROWSER_CONNECT`／`OUTCOME_UNKNOWN`。确认是网站改版导致的适配器失效、目标页未落在登录／验证页且确认当前账号与 ego 进程本身未失效时，按 [日常兜底规则](references/failure-domains.md#适配器修复与浏览器兜底) **允许切 `ego-lite` 通用浏览器兜底先完成目标交付（同一站点每会话最多兜底1次）**，并在回复末尾用陈述句注明失效的 `site+action`（如“已记录某动作失效，需要修复时直接说『修复某平台适配器』”），不以问句邀聊，也不卡住日常查询强修3轮。
    - **维护修复模式**：仅在用户明确要求修复适配器或进入维护任务时，按 [适配器修复与浏览器兜底](references/failure-domains.md#适配器修复与浏览器兜底) 走 `opencli-autofix` 最多3轮有效修复。
@@ -65,7 +65,7 @@ metadata:
 | 全网搜索顺序、统一 API Key 直连、Context7、mcporter、静态正文、本机历史 | [search-routing.md](references/search-routing.md)（[成本顺序](references/search-routing.md#成本分层与免费顺序) / [API Key直连](references/search-routing.md#统一-api-key-直连入口推荐) / [Context7](references/search-routing.md#context7-库文档入口可选) / [网页提取](references/search-routing.md#读取已知网页) / [本机历史](references/search-routing.md#本机历史与站点经验)） |
 | 平台动作细节、时效与内容边界 | [platform-routing.md](references/platform-routing.md) |
 | 浏览器选择、本地 UI 面板例外、操作前选路 | [浏览器选路.md](references/浏览器选路.md) |
-| OpenCLI 绑定、原生加速、登录交接、诊断与中间层适配 | [opencli-windows.md](references/opencli-windows.md)（[Profile绑定](references/opencli-windows.md#profile-绑定) / [登录交接](references/opencli-windows.md#登录准备与恢复) / [连接诊断](references/opencli-windows.md#连接诊断) / [原生执行](references/opencli-windows.md#已验证动作的原生执行)） |
+| OpenCLI 绑定、Space 执行、登录交接、诊断与中间层适配 | [opencli-windows.md](references/opencli-windows.md)（[Profile绑定](references/opencli-windows.md#profile-绑定) / [登录交接](references/opencli-windows.md#登录准备与恢复) / [连接诊断](references/opencli-windows.md#连接诊断) / [Space 执行](references/opencli-windows.md#站点命令在-space-内执行)） |
 | OpenCLI 全部站点／内置命令／执行指南／开发修复 | [OpenCLI融合.md](references/OpenCLI融合.md) |
 | Agent Reach 完整渠道、私有环境与客户端发现入口守卫 | [Agent-Reach融合.md](references/Agent-Reach融合.md)（[完整渠道](references/Agent-Reach融合.md#完整渠道) / [环境诊断](references/Agent-Reach融合.md#配置诊断与维护) / [入口守卫](references/Agent-Reach融合.md#客户端发现与恢复)） |
 | 失败作用域、日常兜底 vs 维护3轮修复、结果归一化 | [failure-domains.md](references/failure-domains.md) |

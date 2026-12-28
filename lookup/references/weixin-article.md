@@ -6,7 +6,7 @@
 
 1. 保留搜索结果的原始链接、标题、公众号名和可用时间，判断是中转链还是 `mp.weixin.qq.com` 原文。
 2. 已有原文且用户明确要求保存时，先执行下节的 `weixin/download` 并验实际文件；只阅读时使用适用的专用正文来源，不为拿同一内容额外归档。已有足够正文或文件时不再启动浏览器重取。
-3. 只有中转链需解析时，优先使用 OpenCLI Browser 等适用 OpenCLI 能力，等待真实跳转并观察落地 URL；取得原文后回到正文／归档动作，不自动改为全程 DOM 提取。验证页、登录页和中转页不能交付为正文；OpenCLI 连接阻塞按对应恢复条件处理，不直接换 Ego。
+3. 只有中转链需解析时，在 `ego-lite` 的自有 Space 内打开，等待真实跳转并观察落地 URL；取得原文后回到正文／归档动作，不自动改为全程 DOM 提取。验证页、登录页和中转页不能交付为正文；ego-lite 不可用时说明阻塞，不换其他浏览器。
 4. 专用动作的结构或解析缺陷仍影响目标时，先按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 修复。通过门槛后，才按 [浏览器选路.md](浏览器选路.md) 使用通用浏览器定向提取标题、作者、发布时间和正文。历史页面常见选择器为 `#activity-name`、`#js_name`、`#js_content`；节点不存在时重新观察 DOM，不因旧选择器失效就声称文章不存在。
 5. 正文是否完整按文章与任务判断，不设统一千字门槛。完整短文可交付；长文片段明确标部分，缺口影响问题时再补充。
 6. 按正式浏览器 Skill 收尾本任务资源，不调用旧 API 或回收其他会话页面。
@@ -19,7 +19,7 @@
 
 ```bash
 node scripts/opencli-run.mjs weixin download --url "<mp.weixin.qq.com 原文URL>" \
-  --output "<指定目录>" --download-images false -f json --window background
+  --output "<指定目录>" --download-images false -f json
 ```
 
 [已核对实现](https://github.com/jackwener/opencli/blob/b06ab7780e73d3021e12e0f170086c2d55675776/clis/weixin/download.js#L342-L352) 遇验证页会返回含 `title: Error` 和失败 `status` 的非空结果行；exit 0 或非空数组仍不能证明归档成功，应核对实际状态、正文与生成文件。

@@ -2,7 +2,7 @@
 
 > One entry point for AI Agent web search, multi-platform content reading, library docs, read-only MCP, and browser tasks -- powered by Agent Reach, OpenCLI, zero-dependency search APIs, and Ego Lite. Skill instructions are in Chinese.
 
-用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.10.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
+用本地 AI Agent 查资料、扒平台内容、看网页时，最烦的往往不是工具不够，而是装了一堆 Skill 互相抢活、动不动弹出一排浏览器吃爆 Token，或者接了按量计费的搜索 API 总担心超额扣钱。`lookup`（v2.11.0）把这些能力收成**唯一入口**：你直接说想找什么，它自动挑免费、省上下文、最稳的那条路把真结果拿回来。
 
 ![lookup 多通道选路与防扣费架构](assets/lookup-routing-architecture.png)
 
@@ -20,7 +20,7 @@
 
 直接描述要找什么、时间范围和期望结果即可，不必先指定工具。lookup 负责选择路径和核验证据，实际读取由下面列出的工具完成；工具与账号需要在当前环境可用。
 
-历史真实站点基线验证以 lookup 1.16.0／2.1.1、OpenCLI 2.0.2、ego-browser 2.1.0及 macOS 为准；OpenCLI 2.2.0 另复验了 X、小红书、YouTube、B站与公众号的中间层命令（明细见 ROADMAP）；其余变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
+真实站点验证均在 macOS 完成，每次的对象、日期与结果见 ROADMAP；不按第三方工具的版本号承诺可用性；其余变更由本仓离线单元测试与定向回归覆盖，适配器修复条件随平台注明。**真实验证**指在真实站点完成表中注明的动作；**受控验证**指使用自建页面或合成材料；**离线验证**指本地回归测试。验证只覆盖注明的路径与样本，不能推广为所有站点、账号或客户端均可用；已验证的能力仍可能依赖登录、扩展和媒体工具。后续补验进度见仓库 [ROADMAP.md](../ROADMAP.md)。
 
 | 类别 | 可以直接提出的请求 | 调用的能力 | 已验证范围与使用条件 |
 |---|---|---|---|
@@ -43,7 +43,7 @@
 
 | 平台与请求示例 | 可调用的路径 | 已真实验证 | 依赖环境或尚未完整验证 |
 |---|---|---|---|
-| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | <!-- search-route:weixin -->腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时 OpenCLI Browser 解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
+| 公众号：找一篇讲 AI 记忆机制的文章并总结。 | <!-- search-route:weixin -->腾讯元宝 WSA → AnySearch → OpenCLI `weixin/search` → `ego-lite`；保存时优先 `weixin/download`，必要时在 `ego-lite` 的 Space 内解析跳转 | 元宝直搜与实时配额硬停、公众号原文读取；另有同一文章正文和5张配图的 CLI 归档 | 搜索覆盖和签名链接有时效边界。链接过期后须重新核对同一对象；外层成功不能代替下载行状态、正文与文件验收。 |
 | X：看看最近两天某工具的讨论，附作者、时间和原帖。 | OpenCLI 搜索、thread／download等适用动作，按缺口补证 | 两类搜索、原 thread 动作与单帖原图下载 | thread包含回复，须按作者和回复关系区分；单帖下载取原图的本地补丁见执行参考。完整作者时间线和评论全量仍未逐一验收。 |
 | 小红书：读这篇笔记，并下载它的全部图片。 | 优先 OpenCLI search／note／download，按实际动作缺口换路 | 新版搜索布局修复后返回5条候选，同一笔记正文与6张图片经 CLI 复验 | 新布局需定向 override；历史 `SECURITY_BLOCK` 不代表当前所有动作失效，当前挑战仍停止相关操作。依赖指定 Profile 登录态与完整访问链接。 |
 | B站：找最新教程，说明视频实际讲了什么。 | OpenCLI、可选 bili-cli、Ego Lite | OpenCLI 取得685段字幕，浏览器核对及最新发布排序通过 | 字幕需能获取且语义可靠；未逐一验证全部 CLI 动作，也未完整观看全部画面。 |
@@ -96,7 +96,7 @@ MCP 注册使用独立 Python 环境以及解析后的脚本绝对路径。通�
 
 ## 架构概览
 
-下图从系统工程视角展示 `lookup` 四层解耦架构（多客户端接入 → 策略选路与 `quota_guard.py` 防扣费治理 → 四大执行底座 → 运维、账本与回归测试）；下方 Mermaid 流程图补充任务级执行与失败恢复路径。
+下图从系统工程视角展示 `lookup` 四层解耦架构（多客户端接入 → 策略选路与 `quota_guard.py` 防扣费治理 → 四大执行底座 → 运维、账本与回归测试）；下方 Mermaid 流程图补充任务级执行与失败恢复路径。该图绘于 2.7.0，OpenCLI 一格中的数量、版本与「原生加速」已过时，现行做法见 [站点命令在 Space 内执行](references/opencli-windows.md#站点命令在-space-内执行)。
 
 ![lookup 系统全景分层架构](assets/lookup-system-architecture.png)
 
@@ -144,7 +144,7 @@ flowchart TB
     repair -->|无新依据或遇停止条件| blocked
 ```
 
-路由由当前 Agent 按 [任务选路](references/任务选路.md)、[浏览器选路](references/浏览器选路.md) 和 [失败作用域与结果验收](references/failure-domains.md) 执行，图示和 providers 台账不是自动调度器。上游工具可用、Bridge 已连接、Doctor 报告正常，都不等于当前任务已完成；对字幕、评论、表格分页、视频画面等证据分别验收。OpenCLI Adapter 与通用 Browser Use 可能共用 Bridge，不是彼此独立的故障备份。普通读取不自动安装工具、迁移登录态或扩大数据外发权限。
+路由由当前 Agent 按 [任务选路](references/任务选路.md)、[浏览器选路](references/浏览器选路.md) 和 [失败作用域与结果验收](references/failure-domains.md) 执行，图示和 providers 台账不是自动调度器。上游工具可用、Bridge 已连接、Doctor 报告正常，都不等于当前任务已完成；对字幕、评论、表格分页、视频画面等证据分别验收。OpenCLI 站点命令与通用浏览器操作都在 `ego-lite` 的自有 Space 内执行，共用浏览器和登录态，不是彼此独立的故障备份。普通读取不自动安装工具、迁移登录态或扩大数据外发权限。
 
 
 ## 职责与可移植性
@@ -155,7 +155,7 @@ OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上�
 
 ## 本体与上游更新
 
-lookup 2.1.0统一自然语言、终端和 Skill Manager 的更新入口。“更新／升级 lookup”默认维护本体和已安装上游。使用相关依赖时仍启动有界检查，缓存24小时，同一新版只提醒一次；默认只提醒，检查失败不阻断业务。明确开启 OpenCLI 托管后，Agent 在任务结束时维护并前后告知。命令范围、本体来源、定制接续与恢复统一见 [上游更新.md](references/上游更新.md)。
+lookup 统一自然语言、终端和 Skill Manager 的更新入口。“更新／升级 lookup”默认维护本体和已安装上游。使用相关依赖时仍启动有界检查，缓存24小时，同一新版只提醒一次；默认只提醒，检查失败不阻断业务。明确开启 OpenCLI 托管后，Agent 在任务结束时维护并前后告知。命令范围、本体来源、定制接续与恢复统一见 [上游更新.md](references/上游更新.md)。
 
 安装终端入口，不覆盖已有同名命令：
 

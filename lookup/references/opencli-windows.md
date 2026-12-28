@@ -1,8 +1,8 @@
 # OpenCLI 执行与升级边界
 
-**按需跳转**：[发现与执行](#发现能力与执行) · [原生执行](#已验证动作的原生执行) · [Profile绑定](#profile-绑定) · [登录交接](#登录准备与恢复) · [浏览器接口](#浏览器接口与资源) · [连接诊断](#连接诊断) · [升级验收](#升级验收)
+**按需跳转**：[发现与执行](#发现能力与执行) · [Space 执行](#站点命令在-space-内执行) · [Profile绑定](#profile-绑定) · [登录交接](#登录准备与恢复) · [浏览器接口](#浏览器接口与资源) · [连接诊断](#连接诊断) · [升级验收](#升级验收)
 
-选用 OpenCLI、诊断连接或评估升级时读取。lookup 维护任务边界，上游维护命令、异步执行、连接和浏览器资源。随包入口接受 `>=2.0.2 <3`，版本范围不是所有后续版本已实测的承诺。**所有 OpenCLI 查询与发现统一经 `node scripts/opencli-run.mjs` 执行，不直接调用 PATH 中的裸 `opencli`**，避免系统旧版与本地新版 override 混用。
+选用 OpenCLI、诊断连接或评估升级时读取。lookup 维护任务边界，上游维护命令、异步执行、连接和浏览器资源。是否可用由命令合约和实际结果判断，不看版本号。**所有 OpenCLI 查询与发现统一经 `node scripts/opencli-run.mjs` 执行，不直接调用 PATH 中的裸 `opencli`**，避免系统旧版与本地新版 override 混用。
 
 全部站点与内置命令、执行指南与开发维护能力统一见 [完整融合入口](OpenCLI融合.md)。本文件只维护共享执行边界；providers.json 中没有登记的动作仍可从原生注册表发现。
 
@@ -15,34 +15,55 @@ node scripts/opencli-run.mjs <site> <command> ...
 ```
 
 - `list` 的 JSON 为 `{ok,data:{commands,total,nextOffset?}}`，只返回当前页；需要更多候选时沿 `nextOffset` 分页，不把首屏当完整注册表。选择 `access: read`，从单个命令帮助核对 `browser`、`positionals`、`command_options`、`browser_common_options` 和 `columns`。
-- `opencli-run.mjs` 常规执行调用公开 CLI，不导入内部 runtime、不修改 Commander。通过下述资格核验的原生执行可加载实际安装的只读适配器及其公开注册接口。它按下节绑定固定实际 `contextId`，拒绝冲突 Profile／隐式 CDP transport、限定认证检查站点，并设置 `OPENCLI_CLOSE_OWNED_TAB=1`。显式获准且已确认属于 ego-lite 的 CDP 路线用 [专用入口](OpenCLI融合.md#显式-cdp-路线)，默认不切换。
+- `opencli-run.mjs` 只调用公开 CLI，不导入内部 runtime、不修改上游。站点命令按 [Space 规则](#站点命令在-space-内执行) 执行；入口同时固定已确认的 `contextId`，拒绝冲突 Profile 和调用者自带的 `OPENCLI_CDP_ENDPOINT`，并限定认证检查站点。
 - 该入口优先使用 [托管维护](上游更新.md) 已验收的 lookup 专用版本，否则使用原系统安装。能力发现、帮助与业务执行都通过同一入口；上游指南中的裸 `opencli` 命令也经此入口调用，不混用系统旧版帮助与托管新版执行。没有 Python 或更新提醒不可用时保留原执行能力；有效版本指针异常则先核实，不静默改用其他版本。
 - `OPENCLI_CONFIG_DIR` 可指定已有 OpenCLI 配置目录；health 与 runner 必须使用同一环境。切目录或 Profile 不能作为绕过失败依赖的证明。
-- Ego Lite 是基于 Chromium 的浏览器，可安装 OpenCLI 的 Chrome 扩展；OpenCLI 通过该扩展执行，`ego-browser` Skill 通过浏览器自身接口执行。两者可使用同一个 Ego Lite 浏览器，无需另开原版 Chrome。换执行接口仍须核对共同的进程、Profile 与站点登录态。
+- Ego Lite 是基于 Chromium 的浏览器。站点命令和 `ego-browser` 都通过它自身的接口在 Space 内工作，共用同一份登录态，无需另开原版 Chrome。OpenCLI 的 Chrome 扩展（Bridge）只留给 `auth`、`doctor`、`daemon`、`profile` 这类管理命令。
 - OpenCLI Profile 选择值可以是实际连接 `contextId` 或本机配置的别名，不是浏览器产品或 Skill 名称。别名与默认连接均不能证明实际浏览器和账号身份。
 - `LOOKUP_OPENCLI_TIMEOUT_MS` 默认90秒，包含版本检查与执行等待；超时或收到中止信号时取消本次 CLI。启用 Python 监督层时，runner 等待它回收本次创建的 CLI 进程组后释放使用锁；监督层先给进程组最多2秒退出时间，再终止仍未退出的自有进程。runner 不抢先强杀监督层，不处理其他任务的进程。浏览器动作可能继续，仍返回结果未知，不自动重派。旧 `OPENCLI_RUN_IMPORT_TIMEOUT_MS`／`OPENCLI_RUN_HARD_TIMEOUT_MS` 已退役；旧 `OPENCLI_DAEMON_PORT` 必须移除，不再自行管理端口。
 - 普通结果默认为 `{ok:true,data:...}`，失败为 `{ok:false,error:...}` 并使用非零退出码；日志在 stderr。帮助、版本和流式输出有各自格式，不统一当业务信封。保留实际 exit code、stdout 和 stderr；归一化按 [failure-domains.md](failure-domains.md)。
 
-## 已验证动作的原生执行
+## 站点命令在 Space 内执行
 
-同一 OpenCLI 入口可为已登记并通过等价验收的只读动作选择 ego 原生执行。执行完整适配器，保留参数、字段、等待、登录与风控错误；平台动作的原生执行不属于通用浏览器抓取兜底。未验动作、版本或源文件变化、非 JSON 输出及不支持的参数继续使用现有 CLI 路径。
+规则由脚本强制执行，不靠调用者记住：
 
-启用前必须核对实际安装与有效覆盖的来源指纹，并用本任务随机标记页证明原生任务页面处于已绑定的 OpenCLI 连接中。不得按浏览器产品名、默认 Profile 或登录结果相近推断同一环境。当前入口只在启动原生工作前对未取得资格的动作使用原 CLI；原生工作启动后发生失败，不自动重派到另一通道。账号／权限拒绝、用户接管及未知结果保持停止。
+| 情况 | 做法 |
+|---|---|
+| 不需要页面（公开接口、列表、帮助） | OpenCLI 直接取，不开 Space |
+| 需要页面 | OpenCLI 真正要连页面时，自动在 ego lite 新建一个 Space，沿用已登录账号，用完只关这个 Space |
+| 多步点击、填表、截图 | 用 `ego-run.mjs` 在自有 Space 内操作，不用 `opencli browser` |
+| 需要人工登录 | `node scripts/ego-login.mjs <https 地址>` 打开 Space 并交给用户 |
 
-只返回任务所需字段时，可用入口的字段裁剪选项；未指定时保留完整输出。裁剪不得补造未知值或将缺字段、错误和 partial 改为成功。只有正常内容、失败边界、资源收尾及实测收益均通过，才登记自动执行资格；完整性和资格不以工具声明或单次更快代替。
+一次命令对应一个 Space，多个命令可同时执行，互不影响。入口不切换用户当前窗口，不启动或退出整个浏览器。新增站点自动适用，不需要登记。
 
-当前薄适配覆盖 `xiaohongshu note` 和 `bilibili subtitle` 的普通一次性 JSON 读取。该实现只对 OpenCLI 2.0.2 取得资格，其他版本 `auto` 自动走原 CLI。默认 `--lookup-engine auto`：本机资格记录要求至少3组结果一致、空间已关闭的样本，原生耗时中位数至少降低10%；资格同时绑定完整源、用户覆盖、执行代码、ego 版本和实际连接。资格不随 Skill 分发到其他机器。`--lookup-engine bridge` 固定原 CLI；`--lookup-engine ego` 用于受控复验，不满足参数或环境条件时明确拒绝。
+实现见 [opencli-space.mjs](../scripts/opencli-space.mjs)：OpenCLI 公开支持连接指定的调试地址，ego 公开提供页面调试接口，中间只做转发。两边都不改、不判断版本。连接走仅本用户可读的本地 socket，不开放端口。
 
-显式窗口模式、持久会话、CDP、插件、自定义 OpenCLI 环境、追踪及未覆盖参数沿用原 CLI；Windows 也保留原 CLI 和字段裁剪，原生资格依赖 POSIX 状态权限。原生读取使用一个自有 TaskSpace；适配器保留原等待和页面导航重试，不重建 OpenCLI 的全套浏览器框架。完整执行仍依赖同环境的 Browser Bridge 作标记校验，不能当作 Bridge 断连时的独立备份。
+`opencli browser` 会操作扩展另开的窗口，因此除查看帮助外一律拒绝并返回 `EGO_SPACE_REQUIRED`。Space 打不开时明确报错，不退回扩展通道。
 
-从 Skill 目录运行，例如：
+| stderr 中的代码 | 含义与处理 |
+|---|---|
+| `EGO_SPACE_UNAVAILABLE` | ego 没能打开 Space，命令未取得页面；检查 ego lite 是否可用 |
+| `EGO_SPACE_NOT_CLOSED` | 结果可用，但没有确认关闭；`recovery` 目录中的 lease 是归属证据，按 [恢复入口](ego-space-hooks.md#执行入口与恢复) 处理，不按名字批量清理 |
+| `EGO_COOKIE_READ_BLOCKED` | 命令要把 Cookie 复制出浏览器，被 ego 拒绝。页面仍是登录状态，不要让用户重新登录；读取类命令应在 [中间层](#中间层适配) 改为由页面自己发请求 |
+
+X 的 `follow-batch`、`list-create`、`list-delete`、`list-add`、`list-remove` 尚未接入中间层，预计以第三种情况报错，未做真实写入验证。
+
+只需部分字段时加 `--lookup-fields`，仅支持 JSON 输出：
 
 ```bash
 node scripts/opencli-run.mjs xiaohongshu note "$NOTE_URL" -f json --lookup-fields title,author,content
 node scripts/opencli-run.mjs bilibili subtitle "$VIDEO_ID" -f json --lookup-fields from,to,content
 ```
 
-字段裁剪只改变返回给调用者的字段，不减少平台请求或省略适配器检查。字段不存在时返回失败并保留完整原结果，显式 `null` 和真实空数组保持原样；字节减少量不能直接当作精确模型 token。超时、丢失回执或未确认关闭时，私有状态目录 `${XDG_STATE_HOME:-$HOME/.local/state}/lookup/ego-opencli/job-*` 保留精确 lease；先核对原动作与 lease，不发起新一轮或按名字批量清理。恢复仅使用 [本任务生命周期入口](ego-space-hooks.md#本任务生命周期入口)。
+裁剪只改变返回给调用者的字段，不减少平台请求。字段不存在时返回失败并保留完整原结果，显式 `null` 和真实空数组保持原样。
+
+### 系统里的 `opencli` 命令
+
+```bash
+python3 scripts/install-cli.py --opencli
+```
+
+让直接输入的 `opencli` 也走本入口。它只替换 npm 建立的命令链接，不动 npm 安装的文件；用 npm 重装 OpenCLI 可能把链接改回去，届时重新执行一次。恢复原状时把链接指回 `../lib/node_modules/@jackwener/opencli/dist/src/main.js`。
 
 ## Profile 绑定
 
@@ -72,7 +93,7 @@ node scripts/opencli-run.mjs bilibili subtitle "$VIDEO_ID" -f json --lookup-fiel
 
 1. **按动作判断依赖。** 从当前帮助、执行指南及必要的实际结果判断具体动作是否需要站点登录。`browser: true` 或台账 `auth: browser-session` 仅说明浏览器／会话依赖，不能证明当前未登录，也不能据此要求整个平台先登录。公开动作或已完整取得目标时直接继续；出现不阻断内容的登录按钮或提示不触发登录准备。
 2. **在需要时提前说明。** 已知动作需要登录且原绑定环境有当前未登录证据时，在派发该动作前告知用户受影响的站点、动作及登录环境，进入登录准备。状态未知且当前版本支持该站点的认证检查时，可在同一环境执行一次定向 `auth status --site <site>`；`unknown`、不支持检查或 bridge 故障不能当作未登录。有连接条件且没有明确账号／权限阻断时，仍以最小业务动作核实。实际动作返回 `AUTH_REQUIRED` 或会话失效时，先保留结果并停止该站点账号的自动抓取，再转入登录准备；不等失败多次才告知。
-3. **在 CLI 原绑定环境打开入口。** 核对 runner 的 Profile、配置目录、传输方式，以及该连接实际对应的浏览器和 Profile／context；Profile 别名不证明绑定身份。优先使用同一连接中不启用网络捕获的 OpenCLI Browser 入口，在本任务页面打开已确认的目标站点登录入口；也可用经核对能指向同一环境的原生启动或正式交接接口。无需为已获授权的登录准备重复确认。2.0.2的 `browser open` 会默认启动响应捕获，人工登录使用独立 `--session` 下的 `browser tab new <url> --window foreground`；具体参数与后续版本行为须读取当前帮助及对应实现。交接前停止本任务已启用的网络捕获或调试，不能读取、保存登录请求／响应或凭据；无法安全交接时说明限制，不能猜停用命令。已有挑战页时优先交接原页面，不另开页面绕过。只有已确认同一绑定环境时才使用 Ego 接口辅助打开，不能任取默认浏览器、无痕窗口或另一 Profile。bridge 未恢复时不派发其上的打开命令；有已核实的同环境原生入口可用于登录准备，否则说明具体限制。环境无法确认或远端／无头环境无法人工操作时，说明正确入口与缺少的条件，不改默认 Profile、不迁移 Cookie。
+3. **在 ego lite 的 Space 内打开入口。** 执行 `node scripts/ego-login.mjs <https 登录地址> [名称]`。它在同一浏览器中新建 Space、打开页面并把控制权交给用户，不读取页面内容、请求或凭据。已有挑战页时优先交接原页面，不另开页面绕过。不在其他浏览器或无痕窗口登录，不迁移 Cookie。Space 打不开或远端／无头环境无法人工操作时，说明正确入口与缺少的条件。
 4. **交接并等待用户。** 告知用户在指定页面手动登录或完成验证，完成后通知继续；按当前工具交接控制，暂停该站点账号的自动操作。不得填写或读取密码、采集／导出 Cookie、自动解验证码、循环刷新挑战或擅自换账号。用户接管、验证码及风控期间不自动轮询认证或重派业务；权限拒绝不能假定可由重新登录解决。交接期间保留用户正在操作的页面，不执行会关闭它的 session／space 收尾；不依赖该账号的已授权任务可继续。
 5. **核对后回到原 CLI。** 用户明确通知已登录／验证完成或通过工具明确交回控制后，先核对是否在原绑定环境完成，确认旧动作已结束，再在该环境核对目标可访问并执行原 `site+action`。核对可由适用的定向认证检查或原目标最小只读请求完成，不额外重复已足够的请求；登录首页、昵称或另一个 Profile 的成功不证明目标可访问。仍有挑战时重新暂停；未消除的 bridge／权限阻断按原作用域处理。目标恢复后保留原对象、参数、输出目录、已取得证据与修复轮次，按实际 CLI 内容／文件验收。不得因登录时打开了浏览器而继续用其抓全文或素材；只有仍存在适配缺陷时才接回既有修复流程。
 
@@ -80,22 +101,15 @@ node scripts/opencli-run.mjs bilibili subtitle "$VIDEO_ID" -f json --lookup-fiel
 
 ## 浏览器接口与资源
 
-选路确定使用 OpenCLI Browser 后，直接读取安装包匹配的执行文档：
-
-```bash
-node scripts/opencli-run.mjs skills read opencli-browser -f plain
-node scripts/opencli-run.mjs browser <command> --help -f json
-```
-
-不为读取执行文档再安装一个自动触发的通用路由 Skill。页面会话、frame、等待、截图与动作参数以上述当前文档为准；lookup 不复制另一份 API 手册。
+页面操作使用 `ego-browser` 当前正式指南，并经 [生命周期入口](ego-space-hooks.md#本任务生命周期入口) 执行；lookup 不复制另一份 API 手册。OpenCLI 的 `opencli-browser` 指南仅作适配器开发参考，其中的 `browser` 命令不在本入口执行。
 
 接口返回空列表或执行回执时，仍按 [动态页面读取](动态页面读取.md) 与 [媒体读取](媒体读取.md) 核对目标；工具声明支持 frame、点击或视频不等于当前页面已通过这些能力的验证。
 
-一次任务使用自己的 `--session`，只操作明确归属的页面。多步浏览器任务结束时执行该 session 的 `browser close`；登录交接期间按上一节保留用户正在操作的页面。一次性 adapter 使用帮助支持的 `--site-session ephemeral --keep-tab false`，由 runner 开启原生 owned tab 清理。`--window background` 只控制焦点。
-
-清理必须有上游回执；警告或未知结果单独核对。旧扩展可能拒绝清理；不要把已取得业务结果重派，也不要强关未知页面或停止共享 daemon。bound 用户页面按原生解绑规则保留。
+站点命令的 Space 由入口自动关闭，不需要 `--window`、`--session` 等窗口参数。未确认关闭时单独核对，不重派已取得结果的命令，不强关未知页面，也不停止共享 daemon。
 
 ## 连接诊断
+
+本节只针对扩展通道，即 `auth`、`doctor` 等管理命令；站点命令不经过它，Bridge 断连不能用来判断站点命令不可用。
 
 `bash scripts/opencli-health.sh` 委托原生 `doctor`，仅将报告转换为连接诊断，不探测固定端口、读取 Profile 内部文件、启动或杀死 daemon。doctor 可以按需启动 daemon，并用专用探针验证 bridge；不发目标站点业务查询。
 
@@ -111,7 +125,6 @@ node scripts/opencli-run.mjs browser <command> --help -f json
 | `diagnostic_inconclusive`、无效报告或只有历史 `not_ready` | 核对退出码与原生错误；缺少明确连接失败、权限／账号阻断或未知执行证据时，以目标最小动作验证，不把缺证据当成不可用 |
 | `daemon_stopped / daemon_stale / connection_unstable / profile_disconnected / connectivity_failed` | 读取 `reason_codes` 与原始报告，定位选定连接；有明确恢复依据时允许一次原生诊断复核，不重启共享进程、不切账号；已恢复后在剩余预算内验证目标动作 |
 | `doctor_failed` | 先按实际错误判断参数、配置、执行环境或连接问题，不推断扩展没开启；Profile 错配、权限拒绝及结果未知沿用其停止条件 |
-| `not_applicable` | 当前选中 CDP，Bridge 探针不适用；按已授权的 CDP 环境验证目标动作，不切回另一连接 |
 
 同一任务不循环诊断。已核实的连接失败或目标动作缺口只确定处理作用域，不自动批准通用浏览器兜底；单次探针不代表 OpenCLI、Agent Reach 或全部 CLI 能力不可用。适配器报结构／选择器错误时，按 [适配器修复与浏览器兜底](failure-domains.md#适配器修复与浏览器兜底) 区分日常查询模式（确认非登录／风控／断连后单会话兜底1次并用陈述句注明）与维护修复模式（读取当前 `opencli-autofix` 并在已有授权内完成本地修复与验证）。普通查询不自动安装或发布修复；不得将既有修复授权误读为每轮均需重新确认。
 
@@ -167,17 +180,15 @@ X 的搜索、详情、时间线、作者推文、收藏与点赞读取路径共
 
 使用时提醒、`lookup update`、按依赖授权及隔离维护见 [上游更新.md](上游更新.md)。本节维护 OpenCLI 特有执行契约，不另建更新策略。
 
-维护时先核对正式发布包、安装版本、扩展及公开帮助。在隔离目录核对 lookup 用到的命令、参数／字段与中间层，再测试明确 Profile、显式／隐式 CDP、延迟结果、业务失败、超时结果未知与原生清理；需要换服务时先核对是否有其他任务使用，不能用杀共享进程解决。
+维护时先核对正式发布包、安装版本、扩展及公开帮助。在隔离目录核对 lookup 用到的命令、参数／字段与中间层，再测试明确 Profile、Space 执行、延迟结果、业务失败、超时结果未知与原生清理；需要换服务时先核对是否有其他任务使用，不能用杀共享进程解决。
 
 已有 helper 的唯一实现若被上游可靠覆盖，删去该实现及对应旧测试，保留本地边界回归。新增版本适配不得退回包内 monkey patch。升级不通过时保留原可用版本；已切换后按维护前记录恢复原版本与必要配置，不清空登录资料。
 
-2.0.2已原生等待 `parseAsync()`，因此 lookup 不再维护1.8.6–1.8.8的异步注入与自写 daemon 生命周期。命令列表、JSON 输出和清理属于新版契约，旧版无法继续使用本入口。
-
 ## 设计取舍
 
-- 首次业务读取不再强制预跑 health：明确 Profile 的实际动作负责连接并返回错误，doctor 仅在连接有疑点时补证，减少重复探测。Profile 错误必须失败，不能借在线账号兜底。
+- 首次业务读取不再强制预跑 health：实际动作负责连接并返回错误，doctor 仅在扩展通道有疑点时补证，减少重复探测。Profile 错误必须失败，不能借在线账号兜底。
 - 连接启动与恢复交给原生 doctor，不再承诺旧 helper 的5秒失败／22秒冷启动时序。runner 保留整次默认90秒预算，公开 CLI 的版本检查最多5秒；超时后的未知结果边界保持。
-- 接受 2.x 公开契约（最低 2.0.2），取消对包内源码特征的绑定；必要命令帮助、自检与受影响实测负责发现契约漂移。升主版本或合约不符时先维护验收，不盲目继续。
+- 代码与说明都不按版本号放行或分支，也不绑定包内源码特征。换版本时由命令合约、中间层核对和真实只读请求决定能否切换，不符就留在原版本；锁定文件中的版本与校验值只用于完整性核对和回退。
 - selftest 从整份旧注册表与站点级 `verify` 改为逐项核对所需动作的公开帮助，覆盖只读权限、必要参数和字段。它不承担全站 adapter 开发检查；命令存在、业务成功与资源释放分别验收。
 
 来源：[发布记录](https://github.com/jackwener/opencli/releases)、[原生 CLI](https://github.com/jackwener/opencli/blob/main/src/cli.ts)、[doctor](https://github.com/jackwener/opencli/blob/main/src/doctor.ts)、[随包浏览器 Skill](https://github.com/jackwener/opencli/blob/main/skills/opencli-browser/SKILL.md)。

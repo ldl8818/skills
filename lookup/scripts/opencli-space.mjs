@@ -4,7 +4,7 @@
 import {spawn} from 'node:child_process';
 import {createServer, createConnection} from 'node:net';
 import {createServer as createHttpServer} from 'node:http';
-import {chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -28,8 +28,24 @@ export function egoBinary() {
   return process.env.EGO_BROWSER_BIN || (existsSync(local) ? local : 'ego-browser');
 }
 
+// A force-killed CLI cannot remove its directory. Clear old ones, but never one whose
+// lease may still be the only proof of an open Space.
+export function sweep(parent = '/tmp', olderThan = Date.now() - 2 * 3600 * 1000) {
+  for (const name of readdirSync(parent)) {
+    if (!/^lookup-space-[A-Za-z0-9]{6}$/.test(name)) continue;
+    const root = join(parent, name);
+    try {
+      const info = lstatSync(root);
+      if (!info.isDirectory() || info.uid !== process.getuid?.() || info.mtimeMs > olderThan) continue;
+      const closed = existsSync(join(root, 'receipt.json')) && JSON.parse(readFileSync(join(root, 'receipt.json'), 'utf8')).status === 'closed';
+      if (closed || !existsSync(join(root, 'lease.json'))) rmSync(root, {recursive: true, force: true});
+    } catch {}
+  }
+}
+
 // Private 0700 directory and Unix sockets: no debugging port is ever opened.
 export function openSpaceEndpoint(binary, label) {
+  sweep();
   const root = mkdtempSync('/tmp/lookup-space-');
   const publicSocket = join(root, 'cli'), innerSocket = join(root, 'ego'), receiptPath = join(root, 'receipt.json');
   let ego, egoClosed, output = '', failure;
