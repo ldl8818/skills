@@ -25,9 +25,6 @@ try:
         error = json.loads(selection.stderr).get('error')
         emit('profile_rejected', 'confirm_ego_lite_binding', error=error)
     context.update(json.loads(selection.stdout))
-    # A Bridge diagnostic cannot qualify a separately selected CDP transport.
-    if context['transport'] == 'cdp':
-        emit('not_applicable', 'validate_selected_transport')
     if sys.argv[2] == '--status-only':
         # The native doctor can replace a stale shared daemon. Never call it
         # from unattended checks, even if the passive probe is inconclusive.

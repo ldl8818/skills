@@ -65,10 +65,6 @@ def version_tuple(value):
     return parts + (0,) * (4 - len(parts))
 
 
-def supported(value):
-    return (2, 0, 2, 0) <= version_tuple(value) < (3, 0, 0, 0)
-
-
 def state_root():
     base = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
     if not base.is_absolute():
@@ -204,6 +200,18 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def system_opencli():
+    """The npm installation, never lookup's own `opencli` command (it would call itself)."""
+    own = Path(__file__).resolve().with_name('opencli-run.mjs')
+    for directory in os.environ.get('PATH', os.defpath).split(os.pathsep):
+        found = shutil.which('opencli', path=directory) if directory else None
+        if found and Path(found).resolve() == own:
+            found = shutil.which('main.js', path=str(Path(directory).parent / 'lib/node_modules' / PACKAGE / 'dist/src'))
+        if found:
+            return found
+    return None
+
+
 def resolve_opencli(store):
     active = store.read('active.json')
     if active.get('binary'):
@@ -213,7 +221,7 @@ def resolve_opencli(store):
         if digest(binary) != active.get('sha256'):
             raise MaintenanceError('ACTIVE_CONTENT_CHANGED')
         return str(binary.resolve())
-    return shutil.which('opencli')
+    return system_opencli()
 
 
 def installed(store, dependency):
@@ -452,8 +460,7 @@ def notices(store, dependencies):
 def auto_ready(release, state):
     try:
         age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
-        return (supported(release['latest']) and age >= TTL
-                and release['latest'] not in state.get('failed_versions', []))
+        return (age >= TTL and release['latest'] not in state.get('failed_versions', []))
     except (KeyError, TypeError, ValueError, AttributeError, MaintenanceError):
         return False
 
@@ -469,8 +476,9 @@ def policy(store, dependency, mode):
 
 
 def qualify(binary, version, env=None):
-    if read_version(binary, 'opencli') != version or not supported(version):
-        raise MaintenanceError('CANDIDATE_VERSION_UNSUPPORTED')
+    # The number only proves which package this is; the checks below decide whether it fits.
+    if read_version(binary, 'opencli') != version:
+        raise MaintenanceError('CANDIDATE_VERSION_MISMATCH')
     guide = command([str(binary), 'skills', 'read', 'opencli-browser', '-f', 'plain'], env=env)
     if not guide.strip() or 'opencli-browser' not in guide:
         raise MaintenanceError('EXECUTION_GUIDE_UNAVAILABLE')
@@ -806,8 +814,6 @@ def switch_version(store, dependency, automatic=False, retry=False):
         release = check(store, dependency, force=True)
         if release['status'] != 'update_available':
             return release
-        if not supported(release['latest']):
-            return {**release, 'status': 'manual_review', 'reason': 'UNSUPPORTED_MAJOR'}
         if automatic:
             try:
                 age = time.time() - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
@@ -1540,12 +1546,11 @@ def rollback(store):
         if not active:
             return {'status': 'unchanged', 'reason': 'SYSTEM_INSTALLATION_ACTIVE'}
         before = active.get('previous', {})
-        target = before.get('binary') or shutil.which('opencli')
+        target = before.get('binary') or system_opencli()
         recovery = active.get('recovery', {})
         if (not target or str(Path(target).resolve()) != recovery.get('binary')
                 or digest(target) != recovery.get('sha256')
-                or read_version(target, 'opencli') != recovery.get('version')
-                or not supported(recovery['version'])):
+                or read_version(target, 'opencli') != recovery.get('version')):
             raise MaintenanceError('ROLLBACK_TARGET_CHANGED')
         if (recovery.get('source_root') and customization.fingerprint(recovery['source_root'])
                 != recovery.get('source_fingerprint')):
@@ -1779,7 +1784,7 @@ def main(argv=None, human=False):
                 try:
                     (state_root() / 'active.json').lstat()
                 except FileNotFoundError:
-                    print(json.dumps({'binary': shutil.which('opencli'), 'supervised': False}))
+                    print(json.dumps({'binary': system_opencli(), 'supervised': False}))
                     return 0
             raise
         if human and args.action in ('update', 'upgrade'):

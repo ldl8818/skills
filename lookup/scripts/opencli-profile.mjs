@@ -61,21 +61,9 @@ export function resolveBinding(selectors = [], env = process.env) {
   if (binding.version !== 1 || binding.browser !== 'ego-lite' || !validId(binding.context_id)) {
     reject('OPENCLI_PROFILE_REJECTED', 'Confirm an actual ego-lite contextId in opencli-binding.json')
   }
-  const transport = env.LOOKUP_OPENCLI_TRANSPORT ?? 'bridge'
-  if (!['bridge', 'cdp'].includes(transport)) {
-    reject('OPENCLI_TRANSPORT_REJECTED', 'LOOKUP_OPENCLI_TRANSPORT must be bridge or cdp')
-  }
-  if (transport === 'cdp') {
-    let endpoint
-    try { endpoint = new URL(env.OPENCLI_CDP_ENDPOINT ?? '') }
-    catch { reject('OPENCLI_TRANSPORT_REJECTED', 'The CDP route requires a confirmed ego-lite endpoint') }
-    if (!['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol)
-        || !endpoint.hostname || endpoint.username || endpoint.password
-        || env.OPENCLI_CDP_ENDPOINT !== binding.cdp_endpoint) {
-      reject('OPENCLI_TRANSPORT_REJECTED', 'CDP endpoint must match the confirmed ego-lite binding')
-    }
-  } else if (env.OPENCLI_CDP_ENDPOINT) {
-    reject('OPENCLI_TRANSPORT_REJECTED', 'Explicitly select the confirmed CDP route before setting an endpoint')
+  // Site actions get their endpoint from their own TaskSpace; a caller cannot point them elsewhere.
+  if (env.OPENCLI_CDP_ENDPOINT || (env.LOOKUP_OPENCLI_TRANSPORT ?? 'bridge') !== 'bridge') {
+    reject('OPENCLI_TRANSPORT_REJECTED', 'Site actions run in an ego TaskSpace; unset OPENCLI_CDP_ENDPOINT and LOOKUP_OPENCLI_TRANSPORT')
   }
   const opencliHome = effectiveHome || currentHome
   const profiles = readJson(join(env.OPENCLI_CONFIG_DIR || join(opencliHome, '.opencli'),
@@ -95,7 +83,7 @@ export function resolveBinding(selectors = [], env = process.env) {
   return {
     profile: binding.context_id,
     browser: binding.browser,
-    transport,
+    transport: 'bridge',
     ...(effectiveHome ? {effective_home: effectiveHome} : {}),
   }
 }

@@ -3,7 +3,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { opencliExecutable, supervisedCommand, checkUpdates, reportUpdates } from './upstream-client.mjs'
 import { realHomeEnv, resolveBinding } from './opencli-profile.mjs'
-import { lookupOptions } from './opencli-native.mjs'
+import { lookupOptions } from './opencli-options.mjs'
+import { opensWindow, usesSpace } from './opencli-space.mjs'
 
 function fail(code, message) {
   console.error(JSON.stringify({error: {code, message}, phase: 'entry', outcome_unknown: false, retryable: false}))
@@ -23,10 +24,13 @@ let effectiveHome
 try { ({profile, effective_home: effectiveHome} = resolveBinding(values('--profile'))) }
 catch (error) { fail(error.code, error.message) }
 if (process.env.OPENCLI_DAEMON_PORT?.trim()) {
-  fail('OPENCLI_CONFIG_REJECTED', 'OpenCLI 2 no longer supports OPENCLI_DAEMON_PORT; remove the old setting')
+  fail('OPENCLI_CONFIG_REJECTED', 'OpenCLI manages its own daemon port; remove OPENCLI_DAEMON_PORT')
 }
 const command = args.filter((arg, index) => arg !== '--profile' && !arg.startsWith('--profile=')
   && args[index - 1] !== '--profile' && arg !== '--')
+if (opensWindow(command) && !options.some(arg => ['--help', '-h'].includes(arg))) {
+  fail('EGO_SPACE_REQUIRED', 'Pages open only in an ego TaskSpace: use ego-run.mjs for interactive work or ego-login.mjs for a sign-in handoff')
+}
 const sites = values('--site')
 if (command[0] === 'auth' && ['status', 'refresh'].includes(command[1])
     && !options.some(arg => ['--help', '-h'].includes(arg))
@@ -50,10 +54,6 @@ const version = spawnSync(selected.binary, ['--version'], {
 if (version.error || version.status !== 0) {
   fail('OPENCLI_VERSION_UNAVAILABLE', 'Cannot read the installed opencli --version')
 }
-const match = /^2\.(\d+)\.(\d+)\s*$/.exec(version.stdout)
-if (!match || (Number(match[1]) === 0 && Number(match[2]) < 2)) {
-  fail('OPENCLI_VERSION_UNSUPPORTED', 'Requires OpenCLI >=2.0.2 <3; qualify changed contracts before upgrading')
-}
 if (!options.some(arg => ['--version', '--help', '-h'].includes(arg))) {
   checkUpdates('opencli', version.stdout.trim(), runtimeBaseEnv)
 }
@@ -63,10 +63,10 @@ if (remaining <= 0) fail('OPENCLI_ENTRY_TIMEOUT', 'Budget exhausted before dispa
 const pinnedArgs = args.map((arg, index) => index >= options.length ? arg
   : arg.startsWith('--profile=') ? '--profile=' + profile
   : options[index - 1] === '--profile' ? profile : arg)
-const supported = ['xiaohongshu/note', 'bilibili/subtitle'].includes(command.slice(0,2).join('/'))
-const nativeWorker = !options.some(arg => ['--version', '--help', '-h'].includes(arg)) && (supported || parsed.fields || parsed.engine === 'ego')
-const forwarded = [...(nativeWorker ? ['--lookup-engine', parsed.engine, ...(parsed.fields ? ['--lookup-fields', parsed.fields.join(',')] : [])] : []), ...pinnedArgs]
-const [executable, dispatchArgs] = supervisedCommand(selected, forwarded, nativeWorker)
+const worker = !options.some(arg => ['--version', '--help', '-h'].includes(arg)) && (usesSpace(command) || !!parsed.fields)
+// One token: upstream.py takes the first argument without a dash as the site.
+const forwarded = [...(worker && parsed.fields ? ['--lookup-fields=' + parsed.fields.join(',')] : []), ...pinnedArgs]
+const [executable, dispatchArgs] = supervisedCommand(selected, forwarded, worker)
 const detached = !selected.supervised && process.platform !== 'win32'
 const child = spawn(executable, dispatchArgs, {env, stdio: 'inherit', shell: false, detached})
 let stoppedCode

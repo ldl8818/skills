@@ -209,13 +209,14 @@ class ShareTest(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     def test_login_is_local_pending_not_successful_auth(self):
-        with patch.object(m, "execute", return_value=(0,b'{"ok":true}',b"")) as proc:
-            self.assertEqual(cli.login()["status"], "login_pending")
+        with patch.object(m, "execute", return_value=(0,b'{"ok":true,"space":"fixture"}',b"")) as proc:
+            out = cli.login()
+            self.assertEqual((out["status"], out["space"]), ("login_pending", "fixture"))
             argv = proc.call_args.args[0]
-            self.assertIn("tab", argv)
-            self.assertIn("foreground", argv)
-            self.assertNotIn("open", argv)
-            self.assertNotIn("network", argv)
+            self.assertTrue(argv[1].endswith("/ego-login.mjs"))
+            self.assertEqual(argv[2], "https://www.douyin.com/")
+        with patch.object(m, "execute", return_value=(1, b'{"ok":false,"error":{"code":"EGO_SPACE_UNAVAILABLE"}}', b"")):
+            self.assertFalse(cli.login()["success"])
         stderr = b'{"error":{"code":"OPENCLI_PROFILE_REJECTED"}}\n'
         with patch.object(m, "execute", return_value=(78, b"non-json stdout", stderr)):
             err = cli.login()

@@ -325,11 +325,25 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(upstream.MaintenanceError, 'COMMAND_CONTRACT_CHANGED'):
                 upstream.qualify(binary, '2.0.3')
 
-    def test_unknown_major_is_not_installed(self):
-        with patch.object(upstream, 'latest', return_value={**self.release, 'latest': '3.0.0'}), patch.object(upstream, 'prepare_candidate') as prepare:
-            result = upstream.update(self.store, 'opencli')
-        self.assertEqual(result['status'], 'manual_review')
-        prepare.assert_not_called()
+    def test_contract_not_major_number_decides_whether_a_version_fits(self):
+        for access, fits in [('read', True), ('write', False)]:
+            binary = cli(self.store.root/f'versions/major-{access}/opencli', '3.0.0', access)
+            if fits:
+                self.assertTrue(upstream.qualify(binary, '3.0.0')['contracts'])
+            else:
+                with self.assertRaisesRegex(upstream.MaintenanceError, 'COMMAND_CONTRACT_CHANGED'):
+                    upstream.qualify(binary, '3.0.0')
+        with self.assertRaisesRegex(upstream.MaintenanceError, 'CANDIDATE_VERSION_MISMATCH'):
+            upstream.qualify(self.store.root/'versions/major-read/opencli', '3.0.1')
+
+    def test_lookup_command_named_opencli_never_resolves_to_itself(self):
+        self.baseline.unlink()
+        self.baseline.symlink_to(SCRIPT.with_name('opencli-run.mjs'))
+        path = str(self.baseline.parent)
+        with patch.dict(os.environ, PATH=path):
+            self.assertIsNone(upstream.system_opencli())
+            stock = cli(self.baseline.parent.parent/'lib/node_modules'/upstream.PACKAGE/'dist/src/main.js')
+            self.assertEqual(Path(upstream.system_opencli()), stock)
 
     def test_use_preserves_literal_arguments_and_exit_code(self):
         args = ['read', 'literal $(touch forbidden); spaces']

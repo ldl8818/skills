@@ -1,4 +1,4 @@
-"""Passive OpenCLI 2 status. Never use daemon lifecycle, commands or redirects."""
+"""Passive OpenCLI status. Never use daemon lifecycle, commands or redirects."""
 import http.client
 import json
 import os
@@ -9,7 +9,7 @@ import upstream
 
 
 def fetch_status(profile):
-    # Fixed loopback protocol from OpenCLI 2 constants.js / daemon-transport.js.
+    # Fixed loopback protocol from OpenCLI constants.js / daemon-transport.js.
     connection = http.client.HTTPConnection("127.0.0.1", 19825, timeout=3)
     try:
         connection.request("GET", "/status?" + urlencode({"contextId": profile}),
@@ -61,8 +61,8 @@ def inspect_bridge(context):
         if not binary:
             return "opencli_missing", "unknown"
         package = json.loads((Path(binary).resolve().parents[2] / "package.json").read_text())
-        if package["name"] != upstream.PACKAGE or not upstream.supported(package["version"]):
-            return "unsupported_version", "unknown"
+        if package["name"] != upstream.PACKAGE:
+            return "unsupported_package", "unknown"
         profile = context["profile"]
         return classify(fetch_status(profile), profile, package["version"])
     except PermissionError:

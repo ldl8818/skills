@@ -7,7 +7,6 @@ from dataclasses import replace
 import http.client
 import json
 import os
-import secrets
 import subprocess
 import sys
 from urllib.parse import urlencode
@@ -38,10 +37,8 @@ def resolve_tikhub(share_text: str, token: str) -> str:
 
 
 def login() -> dict:
-    """Open a new isolated tab in the confirmed profile, leaving control to the user."""
-    session = "lookup-douyin-" + secrets.token_hex(6)
-    args = ["node", str(lookup.ROOT / "opencli-run.mjs"), "browser", "tab", "new",
-            "https://www.douyin.com/", "--session", session, "--window", "foreground"]
+    """Open the site in its own ego TaskSpace and leave control to the user."""
+    args = ["node", str(lookup.ROOT / "ego-login.mjs"), "https://www.douyin.com/", "douyin sign in"]
     rc, raw, err = lookup.execute(args)
     try:
         payload = json.loads(raw or b"{}")
@@ -49,8 +46,8 @@ def login() -> dict:
         payload = {}
     if rc or not isinstance(payload, dict) or not payload.get("ok"):
         return lookup.fail("lookup/douyin", lookup._x.error_code(payload, err, "LOGIN_HANDOFF_FAILED"))
-    return {"success": True, "status": "login_pending", "session": session,
-            "next": "请在绑定的 Ego Lite 上完成登录，随后用原始作品或标题复核。不要发送验证码。"}
+    return {"success": True, "status": "login_pending", "space": payload.get("space"),
+            "next": "请在 Ego Lite 的这个 Space 里完成登录，随后用原始作品或标题复核。不要发送验证码。"}
 
 
 def run(args, value: str, key: str = "") -> dict:

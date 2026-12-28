@@ -39,7 +39,7 @@ def probe():
                     and r["activity"] in ("idle", "busy")):
                 return DOWN, key, r["activity"]
         if r.get("state") in ("access_denied", "status_unavailable", "profile_rejected",
-                              "opencli_missing", "not_applicable", "unsupported_version"):
+                              "opencli_missing", "unsupported_package"):
             return r["state"], None, "unknown"
     except ERRORS:
         pass
@@ -198,9 +198,8 @@ def receipt(reason, circuit=False):
         "unconfirmed_schedule": "未确认有效定时轮次，本次未执行恢复。",
         "profile_rejected": "原绑定配置无效或冲突，请核对本机绑定。",
         "opencli_missing": "未找到可用的 OpenCLI 入口，请检查本机安装。",
-        "unsupported_version": "当前 OpenCLI 版本不在受支持范围，已停止自动恢复。",
+        "unsupported_package": "当前 opencli 不是官方安装包，已停止自动恢复。",
         "access_denied": "巡检无权访问本机配置或状态，请检查权限。",
-        "not_applicable": "当前已切换为非 Bridge 传输模式，不适用自动恢复。",
     }.get(reason, "无法确认原绑定的连接或安全空闲状态，请检查本机巡检记录。")
     status = "恢复已熔断" if circuit else "未自动恢复"
     if circuit:

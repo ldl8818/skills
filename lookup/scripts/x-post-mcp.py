@@ -19,7 +19,7 @@ from typing import Any
 SOURCE = "opencli/twitter/thread"
 X_ERRORS = {"BROWSER_CONNECT", "AUTH_REQUIRED", "SECURITY_BLOCK", "RATE_LIMITED", "RATE_LIMIT",
             "LOOKUP_UPSTREAM_STATE_INVALID", "OPENCLI_PROFILE_REJECTED", "OPENCLI_TRANSPORT_REJECTED",
-            "OPENCLI_VERSION_UNAVAILABLE", "OPENCLI_VERSION_UNSUPPORTED", "OPENCLI_CONFIG_REJECTED",
+            "OPENCLI_VERSION_UNAVAILABLE", "EGO_SPACE_UNAVAILABLE", "OPENCLI_CONFIG_REJECTED",
             "OPENCLI_RUN_CONFIG_INVALID", "OPENCLI_START_FAILED", "OPENCLI_ENTRY_TIMEOUT",
             "COMMAND_EXEC", "EMPTY_RESULT", "LOGIN_WALL", "SESSION_BUSY", "ADAPTER_LOAD", "SELECTOR", "CONFIG", "NOT_FOUND"}
 # Adapters report HTTP failures inside a COMMAND_EXEC message; only the status is used.
@@ -39,7 +39,7 @@ def failure(code, target=None):
 
 
 def limit_connect_wait(env, ceiling=25):
-    # OpenCLI 2 defaults to 45s. Leave at least 10s in the 35s/40s runner
+    # OpenCLI defaults to 45s. Leave at least 10s in the 35s/40s runner
     # budgets for startup, reporting BROWSER_CONNECT and process cleanup.
     key = "OPENCLI_BROWSER_CONNECT_TIMEOUT"
     try:

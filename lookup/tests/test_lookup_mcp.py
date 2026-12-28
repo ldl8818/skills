@@ -210,7 +210,7 @@ class LookupMCPTests(unittest.TestCase):
             proc.returncode = 1
             for stdout, stderr, expected in [
                 (b'', b'{"outcome_unknown":true}', "OUTCOME_UNKNOWN"),
-                (b'', b'{"error":{"code":"OPENCLI_VERSION_UNSUPPORTED"}}', "OPENCLI_VERSION_UNSUPPORTED"),
+                (b'', b'{"error":{"code":"EGO_SPACE_UNAVAILABLE"}}', "EGO_SPACE_UNAVAILABLE"),
                 (b'', b'{"phase":"entry","error":{"code":"LOOKUP_UPSTREAM_STATE_INVALID","message":"private detail"}}', "LOOKUP_UPSTREAM_STATE_INVALID"),
                 (b'{"ok":false,"error":{"code":"command_lost","outcome":"unknown"}}', b'', "OUTCOME_UNKNOWN"),
                 (b'{"ok":false,"error":{"code":"TIMEOUT"}}', b'', "OUTCOME_UNKNOWN"),

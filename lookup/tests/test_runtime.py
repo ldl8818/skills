@@ -116,7 +116,7 @@ time.sleep(float(os.environ.get('FAKE_DELAY','0')))
 if sys.argv[1:]==['doctor']:
     print(os.environ.get('FAKE_DOCTOR','{"ok":true,"data":{"daemonRunning":true,"extensionConnected":true,"connectivity":{"ok":true}}}'))
 elif os.environ.get('FAKE_PROFILE')=='1':
-    print(json.dumps({'profile':os.environ.get('OPENCLI_PROFILE'),'cleanup':os.environ.get('OPENCLI_CLOSE_OWNED_TAB')}))
+    print(json.dumps({'profile':os.environ.get('OPENCLI_PROFILE'),'cleanup':os.environ.get('OPENCLI_CLOSE_OWNED_TAB'),'endpoint':os.environ.get('OPENCLI_CDP_ENDPOINT')}))
 else:
     print('{"ok":true,"data":[{"text":"late result"}]}')
     print('upstream diagnostic',file=sys.stderr)
@@ -132,7 +132,7 @@ class RunnerTests(Fixture):
         self.command=[REAL_NODE,str(ROOT/'scripts/opencli-run.mjs')]
 
     def test_qualified_action_terminator_and_profile_keep_original_argv(self):
-        args=['bilibili','subtitle','--','BVsynthetic']
+        args=['example','read','--','BVsynthetic']
         code,out,err=self.run_cmd(self.command+args,EGO_BROWSER_BIN='/nonexistent/ego')
         self.assertEqual(code,0,err)
         self.assertEqual(json.loads((self.base/'dispatch').read_text()),args)
@@ -149,20 +149,6 @@ class RunnerTests(Fixture):
         self.assertEqual(value['error']['code'],'LOOKUP_FIELDS')
         self.assertEqual(value['data'],[{'text':'late result'}])
 
-    def test_force_native_unsupported_never_falls_back(self):
-        code,out,err=self.run_cmd(self.command+['example','read','--lookup-engine','ego'])
-        self.assertNotEqual(code,0)
-        self.assertIn('LOOKUP_NATIVE_UNSUPPORTED',err)
-        self.assertFalse((self.base/'dispatch').exists())
-
-    def test_without_posix_identity_original_cli_and_projection_still_work(self):
-        preload=self.base/'without-posix.mjs'
-        write(preload, 'process.getuid = undefined;')
-        code,out,err=self.run_cmd(self.command+['bilibili','subtitle','BVsynthetic',
-            '--lookup-fields','text'],NODE_OPTIONS='--import='+str(preload))
-        self.assertEqual(code,0,err)
-        self.assertEqual(json.loads(out)['data'],[{'text':'late result'}])
-
     def test_projection_rejects_last_non_json_format_before_dispatch(self):
         code,out,err=self.run_cmd(self.command+['example','read','-f','json','-f','plain','--lookup-fields','text'])
         self.assertNotEqual(code,0)
@@ -170,7 +156,7 @@ class RunnerTests(Fixture):
         self.assertFalse((self.base/'dispatch').exists())
 
     def test_supported_worker_deadline_never_redispatches(self):
-        code,out,err=self.run_cmd(self.command+['bilibili','subtitle','BVsynthetic'],
+        code,out,err=self.run_cmd(self.command+['example','read','BVsynthetic'],
             EGO_BROWSER_BIN='/nonexistent/ego',LOOKUP_OPENCLI_TIMEOUT_MS='600',FAKE_NEVER='1')
         self.assertEqual(code,75)
         self.assertIn('OUTCOME_UNKNOWN',err)
@@ -195,7 +181,8 @@ class RunnerTests(Fixture):
         code,out,_=self.run_cmd(self.command+['--profile','work','example','read'],
             LOOKUP_OPENCLI_PROFILE='work',OPENCLI_PROFILE='unrelated',FAKE_PROFILE='1')
         self.assertEqual(code,0)
-        self.assertEqual(json.loads(out),{'profile':'fixture-context','cleanup':'1'})
+        value=json.loads(out)
+        self.assertEqual((value['profile'],value['cleanup']),('fixture-context','1'))
         self.assertEqual(json.loads((self.base/'dispatch').read_text())[1], 'fixture-context')
 
     def test_real_id_without_product_alias_ignores_other_defaults(self):
@@ -318,37 +305,34 @@ class RunnerTests(Fixture):
                 self.assertFalse(json.loads(err)['outcome_unknown'])
                 self.assertFalse((self.base/'dispatch').exists())
 
-    def test_explicit_cdp_route_forwards_literal_arguments(self):
+    def test_caller_cannot_route_an_action_outside_its_space(self):
         self.bind_profile(cdp_endpoint='http://127.0.0.1:9222')
-        args = ['boss', 'search', 'a b; $(touch never)']
-        code, _, _ = self.run_cmd(self.command + args, LOOKUP_OPENCLI_TRANSPORT='cdp',
-                                  OPENCLI_CDP_ENDPOINT='http://127.0.0.1:9222')
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads((self.base/'dispatch').read_text()), args)
+        for mode, endpoint in [('unknown',''), ('cdp',''), ('cdp','http://127.0.0.1:9222'), ('bridge','http://127.0.0.1:9222')]:
+            for command in (self.command, ['bash', str(ROOT/'scripts/opencli-health.sh')]):
+                with self.subTest(mode=mode, endpoint=endpoint, command=command[-1]):
+                    code, out, err = self.run_cmd(command, LOOKUP_OPENCLI_TRANSPORT=mode, OPENCLI_CDP_ENDPOINT=endpoint)
+                    self.assertEqual(code, 78)
+                    self.assertIn('OPENCLI_TRANSPORT_REJECTED', out + err)
+                    self.assertFalse((self.base/'dispatch').exists())
 
-    def test_unconfirmed_or_changed_cdp_never_dispatches(self):
-        for endpoint in ['http://127.0.0.1:9222','http://127.0.0.1:9333']:
-            code,_,err=self.run_cmd(self.command, LOOKUP_OPENCLI_TRANSPORT='cdp',
-                                   OPENCLI_CDP_ENDPOINT=endpoint)
+    def test_version_number_never_decides_whether_an_action_runs(self):
+        for version in ['2.0.1','3.0.0','9.9.9-beta']:
+            code,out,err=self.run_cmd(self.command+['example','read'],FAKE_VERSION=version)
+            self.assertEqual(code,0,err)
+            self.assertEqual(json.loads(out)['data'],[{'text':'late result'}])
+
+    def test_site_actions_get_a_private_space_endpoint_and_management_does_not(self):
+        for args,expected in ((['example','read'],True),(['auth','status','--site','example'],False)):
+            code,out,err=self.run_cmd(self.command+args,FAKE_PROFILE='1')
+            self.assertEqual(code,0,err)
+            endpoint=json.loads(out)['endpoint']
+            self.assertEqual(bool(endpoint and endpoint.startswith('ws+unix:///tmp/lookup-space-')),expected)
+
+    def test_browser_commands_are_refused_before_dispatch(self):
+        for args in (['browser','tab','new','https://example.com'],['--profile','fixture-context','browser','open','https://example.com']):
+            code,_,err=self.run_cmd(self.command+args)
             self.assertEqual(code,78)
-            self.assertIn('OPENCLI_TRANSPORT_REJECTED',err)
-            self.assertFalse((self.base/'dispatch').exists())
-
-    def test_invalid_explicit_transport_never_dispatches(self):
-        for mode, endpoint in [('unknown',''), ('cdp',''), ('cdp','file:///tmp/browser'),
-                                ('cdp','https://user:secret@example.com')]:
-            with self.subTest(mode=mode):
-                code, _, err = self.run_cmd(self.command, LOOKUP_OPENCLI_TRANSPORT=mode,
-                                            OPENCLI_CDP_ENDPOINT=endpoint)
-                self.assertEqual(code, 78)
-                self.assertIn('OPENCLI_TRANSPORT_REJECTED', err)
-                self.assertFalse((self.base/'dispatch').exists())
-
-    def test_old_and_unknown_major_versions_fail_closed(self):
-        for version in ['1.8.8','2.0.1','3.0.0','2.0.2-beta','garbage']:
-            code,_,err=self.run_cmd(self.command,FAKE_VERSION=version)
-            self.assertEqual(code,78)
-            self.assertIn('OPENCLI_VERSION_UNSUPPORTED',err)
+            self.assertIn('EGO_SPACE_REQUIRED',err)
         self.assertFalse((self.base/'dispatch').exists())
 
     def test_auth_requires_explicit_sites(self):
@@ -418,15 +402,6 @@ class HealthTests(Fixture):
         self.assertIsNone(json.loads(out)['profile'])
         self.assertFalse((self.base/'dispatch').exists())
 
-    def test_cdp_diagnostic_only_accepts_confirmed_endpoint(self):
-        self.bind_profile(cdp_endpoint='http://127.0.0.1:9222')
-        code,out,_=self.run_cmd(['bash',str(ROOT/'scripts/opencli-health.sh')],
-            LOOKUP_OPENCLI_TRANSPORT='cdp',OPENCLI_CDP_ENDPOINT='http://127.0.0.1:9222')
-        self.assertEqual(code,78)
-        self.assertEqual(json.loads(out)['state'],'not_applicable')
-        self.assertEqual(json.loads(out)['profile'],'fixture-context')
-        self.assertFalse((self.base/'dispatch').exists())
-
     def test_probe_never_claims_a_target_action_was_tested(self):
         for report in [
             {'ok': True, 'data': {'daemonRunning': True, 'extensionConnected': True,
@@ -490,17 +465,6 @@ class HealthTests(Fixture):
         self.assertEqual(result['state'], 'doctor_failed')
         self.assertEqual(result['error']['code'], 'CONFIG')
         self.assertEqual(result['exit_code'], 0)
-
-    def test_cdp_does_not_run_a_bridge_probe(self):
-        self.bind_profile(cdp_endpoint='http://127.0.0.1:9222')
-        code, out, _ = self.run_cmd(['bash', str(ROOT / 'scripts/opencli-health.sh')],
-                                   LOOKUP_OPENCLI_TRANSPORT='cdp',
-                                   OPENCLI_CDP_ENDPOINT='http://127.0.0.1:9222')
-        result = json.loads(out)
-        self.assertEqual(code, 78)
-        self.assertEqual(result['state'], 'not_applicable')
-        self.assertEqual(result['scope'], 'bridge_profile')
-        self.assertFalse((self.base / 'dispatch').exists())
 
 class EgoTests(Fixture):
     def setUp(self):
