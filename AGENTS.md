@@ -30,6 +30,23 @@ skills/
 - 路由字段规范：`skill-manager/SKILL.md#路由字段`
 - 冻结／上游合并规范：`skill-manager/references/冻结版本维护.md`
 
+## 模块名
+
+对话、文档、提交信息与会话标题只用下表的模块名，听到别名时换成对应模块名；新模块先入表再使用，改名时把旧名移到别名。跨模块或无法归类的会话标题用「通用」。会话标题脚本会读取本表，保留标题与表头。
+
+| 模块名 | 别名 |
+| --- | --- |
+| lookup | ego-lite、OpenCLI、联网搜索 |
+| agent-cast | agent-case、多 Agent 协作 |
+| luobo-ppt | 萝卜 PPT、lubo PPT |
+| skill-manager | Skill 更新、上游核查 |
+| video-downloader | 视频下载、逐字稿 |
+| neat-freak | 洁癖、项目收尾 |
+| check | 代码审查 |
+| push | 审查并推送 |
+| ui | 视觉精修 |
+| write | 润色、去 AI 味 |
+
 ## 约定与注意事项
 
 - **路由字段单源与原文保真**：
