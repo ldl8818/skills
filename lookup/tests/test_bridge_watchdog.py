@@ -2,6 +2,9 @@
 import io
 import json
 import os
+import http.client
+import signal
+import socket
 from contextlib import redirect_stdout
 from pathlib import Path
 import subprocess
@@ -16,6 +19,7 @@ import bridge_status as status
 import bridge_watchdog as w
 
 DOWN = (w.DOWN, "bound", "idle")
+REFUSED = (w.REFUSED, "bound", "unknown")
 READY = ("ready", "bound", "unchecked")
 IDENTITY = (Path("fixture.app"), Path("fixture"), 42)
 TARGET = (Path("fixture.app"), "42", IDENTITY)
@@ -32,6 +36,8 @@ class Watchdog(unittest.TestCase):
         self.probe = self.enterContext(patch.object(w, "probe", return_value=DOWN))
         self.idle = self.enterContext(patch.object(w, "idle", return_value=TARGET))
         self.restart = self.enterContext(patch.object(w, "restart", return_value=True))
+        self.daemon = self.enterContext(patch.object(w, "managed_daemon", return_value=Path("daemon.js")))
+        self.start = self.enterContext(patch.object(w, "start_daemon", return_value=True))
         self.enterContext(patch.object(w.time, "sleep"))
         self.slot = self.enterContext(patch.object(w, "scheduled_slot", return_value=600))
         self.now = self.enterContext(patch.object(w.time, "time", return_value=10000))
@@ -186,6 +192,89 @@ class Watchdog(unittest.TestCase):
         self.assertEqual(w.load(self.store)["attempts"], [10000])
         self.restart.assert_called_once()
 
+    def test_refused_daemon_starts_on_first_round_precharged_and_locked(self):
+        self.probe.return_value = REFUSED
+        def check(daemon, key):
+            self.assertEqual((daemon, key), (Path("daemon.js"), "bound"))
+            state = w.load(self.store)
+            self.assertEqual((state["attempts"], state["circuit"]), ([10000], True))
+            with self.assertRaises(w.upstream.MaintenanceError):
+                with w.upstream.Store().lock("usage", shared=True, blocking=False):
+                    self.fail("lost usage lock")
+            return True
+        self.start.side_effect = check
+        out = self.run_once()
+        self.assertIn("recovered", out)
+        self.assertNotIn("notice", out)
+        state = w.load(self.store)
+        self.assertEqual((state["circuit"], state["health"], state["alert"]), (False, "ready", None))
+        self.start.assert_called_once()
+        self.restart.assert_not_called()
+        self.idle.assert_not_called()
+
+    def test_only_refused_port_starts_daemon(self):
+        for health in ("status_unavailable", "unknown", "access_denied", "opencli_missing"):
+            self.probe.return_value = (health, None, "unknown")
+            self.run_once()
+            self.assertEqual(w.load(self.store)["last"]["result"], health)
+        self.start.assert_not_called()
+        self.assertFalse(w.load(self.store)["attempts"])
+
+    def test_daemon_recheck_before_start(self):
+        # Reconnected by its owner, port taken by something else, or binding changed.
+        for second, result in [(READY, "reconnected"), (("status_unavailable", None, "unknown"), "changed"),
+                               ((w.REFUSED, "other", "unknown"), "changed")]:
+            self.probe.side_effect = [REFUSED, second]
+            out = self.run_once()
+            self.assertEqual("notice" in out, result == "changed" and second[0] == "status_unavailable")
+            self.assertEqual(w.load(self.store)["last"]["result"], result)
+        self.probe.side_effect = None
+        self.probe.return_value = REFUSED
+        self.daemon.return_value = None
+        self.run_once()
+        self.assertEqual(w.load(self.store)["last"]["result"], "daemon_unmanaged")
+        with w.upstream.Store().lock("usage", shared=True):
+            self.run_once()
+        self.assertEqual(w.load(self.store)["last"]["result"], "busy")
+        self.slot.return_value = None
+        self.run_once()
+        self.assertEqual(w.load(self.store)["last"]["result"], "unconfirmed_schedule")
+        self.start.assert_not_called()
+        self.assertFalse(w.load(self.store)["attempts"])
+
+    def test_daemon_start_failure_trips_circuit(self):
+        self.probe.return_value = REFUSED
+        for failure in (False, OSError("sensitive diagnostic")):
+            self.start.reset_mock()
+            self.start.side_effect = [failure]
+            out = self.run_once()
+            self.assertIn("notice", out)
+            self.assertIn("19825", out)
+            self.assertNotIn("sensitive", out)
+            self.assertTrue(w.load(self.store)["circuit"])
+            self.assertNotIn("notice", self.run_once())
+            self.start.assert_called_once()
+            self.store.write(w.STATE, dict(attempts=[], streak=0, circuit=False, events=[], alert=None))
+
+    def test_daemon_shares_cooldown_and_rate_limit(self):
+        self.probe.return_value = REFUSED
+        self.run_once()
+        self.now.return_value = 11799
+        self.assertIn("30 分钟冷却", self.run_once())
+        # The browser restart draws on the same budget.
+        self.probe.return_value = DOWN
+        self.run_once()
+        self.run_once()
+        self.assertEqual(w.load(self.store)["last"]["result"], "cooldown")
+        self.restart.assert_not_called()
+        self.probe.return_value = REFUSED
+        self.now.return_value = 11800
+        self.run_once()
+        self.now.return_value = 13599
+        self.run_once()
+        self.assertEqual(w.load(self.store)["last"]["result"], "rate_limit")
+        self.assertEqual(self.start.call_count, 2)
+
     def test_corrupt_ledger_preserved_and_bounded_journal(self):
         s = w.load(self.store)
         with redirect_stdout(io.StringIO()):
@@ -255,6 +344,96 @@ with (pathlib.Path.home()/".local/state/lookup/upstream/usage.lock").open("rb") 
                        dict(siteSlots=[{}]), dict(profileDisconnected=None)]:
             self.assertEqual(inspect(**change)[1], "unknown")
         self.assertEqual(inspect(profiles=[profile], extensionConnected=True, profileDisconnected=False)[0], "ready")
+
+    def test_only_connection_refusal_reports_missing_daemon(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_STATE_HOME=tmp):
+            os.environ.pop("OPENCLI_DAEMON_PORT", None)
+            package = Path(tmp) / "pkg"
+            (package / "dist/src").mkdir(parents=True)
+            (package / "package.json").write_text(json.dumps(dict(name=w.upstream.PACKAGE, version="1.0.0")))
+            context = dict(profile="fixture")
+            with patch.object(status.upstream, "resolve_opencli", return_value=str(package / "dist/src/main.js")):
+                with patch.object(status, "fetch_status") as fetch:
+                    for error in (TimeoutError(), ConnectionResetError(), http.client.RemoteDisconnected(),
+                                  http.client.BadStatusLine("x"), ValueError(), OSError()):
+                        fetch.side_effect = error
+                        self.assertEqual(status.inspect_bridge(context)[0], "status_unavailable")
+                # A real closed port, reached through the real client.
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    port = probe.getsockname()[1]
+                real = http.client.HTTPConnection
+                with patch.object(status.http.client, "HTTPConnection",
+                                  side_effect=lambda host, _, timeout: real(host, port, timeout=timeout)):
+                    self.assertEqual(status.inspect_bridge(context), ("daemon_refused", "unknown"))
+
+    def test_managed_daemon_only(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_STATE_HOME=tmp):
+            store = w.upstream.Store()
+            with patch.object(w.upstream, "system_opencli", return_value="/usr/local/bin/opencli"):
+                self.assertIsNone(w.managed_daemon())
+            source = store.root.resolve() / "versions/1/dist/src"
+            source.mkdir(parents=True)
+            main = source / "main.js"
+            main.write_text("fixture")
+            store.write("active.json", dict(binary=str(main), sha256=w.upstream.digest(main)))
+            self.assertIsNone(w.managed_daemon())
+            (source / "daemon.js").write_text("fixture")
+            self.assertEqual(w.managed_daemon(), source / "daemon.js")
+            main.write_text("changed")
+            with self.assertRaises(w.upstream.MaintenanceError):
+                w.managed_daemon()
+
+    def test_start_daemon_real_process(self):
+        # A synthetic daemon that binds like OpenCLI's and exits if the port is taken.
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon = Path(tmp) / "daemon.js"
+            daemon.write_text("""
+const http = require('http'), fs = require('fs')
+const server = http.createServer((q, r) => r.end('ours'))
+server.on('error', () => process.exit(69))
+server.listen(Number(process.env.FIXTURE_PORT), '127.0.0.1', () => fs.writeFileSync(__dirname + '/started',
+  JSON.stringify({pid: process.pid, leaked: Object.keys(process.env).filter(k => k.startsWith('AGENT_AUTOLOOP_'))})))
+""")
+            started = Path(tmp) / "started"
+            def probe():
+                return READY if started.exists() and started.stat().st_size else REFUSED
+            with socket.socket() as owner:
+                owner.bind(("127.0.0.1", 0))
+                owner.listen()
+                port = owner.getsockname()[1]
+                env = dict(FIXTURE_PORT=str(port), AGENT_AUTOLOOP_TOKEN="secret")
+                with patch.dict(os.environ, env), patch.object(w, "probe", side_effect=lambda: ("status_unavailable", None, "unknown")):
+                    self.assertFalse(w.start_daemon(daemon, "bound"))
+                self.assertFalse(started.exists())
+                # The process that took the port is untouched.
+                socket.create_connection(("127.0.0.1", port), timeout=2).close()
+            with patch.dict(os.environ, env), patch.object(w, "probe", side_effect=probe):
+                self.assertTrue(w.start_daemon(daemon, "bound"))
+            info = json.loads(started.read_text())
+            self.addCleanup(lambda: os.waitpid(info["pid"], 0))
+            self.addCleanup(os.kill, info["pid"], signal.SIGTERM)
+            self.assertEqual(info["leaked"], [])
+            self.assertEqual(os.getsid(info["pid"]), info["pid"])
+
+    def test_start_daemon_waits_for_original_binding_only(self):
+        with patch.object(w.subprocess, "Popen") as popen, patch.object(w, "probe") as probe, patch.object(w.time, "sleep"), patch.object(w.time, "monotonic") as clock:
+            popen.return_value.poll.return_value = None
+            clock.side_effect = range(0, 10000, 10)
+            probe.side_effect = [REFUSED, DOWN, READY]
+            self.assertTrue(w.start_daemon(Path("daemon.js"), "bound"))
+            for never in (DOWN, ("ready", "other", "unchecked")):
+                clock.side_effect = range(0, 10000, 10)
+                probe.side_effect = None
+                probe.return_value = never
+                self.assertFalse(w.start_daemon(Path("daemon.js"), "bound"))
+            # Lost the port race to a matching daemon whose extension is still connecting.
+            popen.return_value.poll.return_value = 69
+            clock.side_effect = range(0, 10000, 10)
+            probe.side_effect = [DOWN, READY]
+            self.assertTrue(w.start_daemon(Path("daemon.js"), "bound"))
+            popen.return_value.kill.assert_not_called()
+            popen.return_value.terminate.assert_not_called()
 
     def test_taskspace_and_foreground_guard(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_STATE_HOME=tmp):

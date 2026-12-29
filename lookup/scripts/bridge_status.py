@@ -67,6 +67,10 @@ def inspect_bridge(context):
         return classify(fetch_status(profile), profile, package["version"])
     except PermissionError:
         return "access_denied", "unknown"
+    except ConnectionRefusedError:
+        # Nothing listens on the port. Timeouts, resets and malformed answers
+        # mean some process may own it, so they stay status_unavailable.
+        return "daemon_refused", "unknown"
     except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError,
             TypeError, AttributeError, RecursionError, upstream.MaintenanceError):
         return "status_unavailable", "unknown"

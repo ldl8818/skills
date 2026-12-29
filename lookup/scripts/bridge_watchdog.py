@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One passive Bridge check. Only --run may request a graceful ego-lite restart."""
+"""One passive Bridge check. Only --run may start a missing daemon or gracefully restart ego-lite."""
 import argparse
 from datetime import datetime
 import hashlib
@@ -19,6 +19,7 @@ import upstream
 
 HERE = Path(__file__).resolve().parent
 DOWN = "profile_disconnected"
+REFUSED = "daemon_refused"
 STATE = "watchdog.json"
 ERRORS = (OSError, RecursionError, OverflowError, plistlib.InvalidFileException, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError,
           upstream.MaintenanceError)
@@ -38,6 +39,8 @@ def probe():
             if (p.returncode == 78 and r["ok"] is False and r["state"] == DOWN
                     and r["activity"] in ("idle", "busy")):
                 return DOWN, key, r["activity"]
+            if p.returncode == 78 and r["ok"] is False and r["state"] == REFUSED:
+                return REFUSED, key, "unknown"
         if r.get("state") in ("access_denied", "status_unavailable", "profile_rejected",
                               "opencli_missing", "unsupported_package"):
             return r["state"], None, "unknown"
@@ -182,6 +185,36 @@ def restart(target, key):
     return False
 
 
+def managed_daemon():
+    """The daemon of the version lookup manages, never a system-wide OpenCLI."""
+    store = upstream.Store(readonly=True)
+    if not store.read("active.json").get("binary"):
+        return None
+    daemon = Path(upstream.resolve_opencli(store)).with_name("daemon.js")
+    return daemon if daemon.is_file() and not daemon.is_symlink() else None
+
+
+def start_daemon(daemon, key):
+    # Same launch as OpenCLI's own spawnDaemonProcess. If another process takes
+    # the port first, the new daemon exits by itself; never stop the owner.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_AUTOLOOP_")}
+    child = subprocess.Popen(["node", str(daemon)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, cwd=Path.home(), env=env)
+    # The extension reconnects on its own schedule. Stay well inside the hub's
+    # 6-minute limit for the whole round.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        exited = child.poll() is not None
+        health, binding, _ = probe()
+        if health == "ready" and binding == key:
+            return True
+        # Without our daemon, only a matching one still awaiting its extension is worth waiting for.
+        if exited and (health, binding) != (DOWN, key):
+            return False
+    return False
+
+
 def receipt(reason, circuit=False):
     detail = {
         "busy": "检测到活动任务或使用锁，请等任务结束。",
@@ -192,6 +225,8 @@ def receipt(reason, circuit=False):
         "invalid_state": "本机账本不可读，请核查后再恢复巡检。",
         "storage": "无法读写巡检状态，已停止处置。请检查账本和目录权限。",
         "recovery_failed": "无法确认原应用已恢复连接，请检查原实例。",
+        "daemon_start_failed": "已尝试拉起本机 OpenCLI daemon，但原绑定未恢复就绪，请检查 19825 端口与 ego-lite 扩展。",
+        "daemon_unmanaged": "本机 OpenCLI daemon 未运行，且当前不是 lookup 托管版本，未自动拉起。",
         "interrupted": "上次恢复被中断，请先核实原实例。",
         "status_unavailable": "无法读取本机 OpenCLI Bridge 状态，请检查共享 daemon。",
         "changed": "复检期间应用或连接状态发生变化，本次已跳过恢复。",
@@ -272,6 +307,53 @@ def scheduled_slot():
     return None
 
 
+def limited(s):
+    now = int(time.time())
+    s["attempts"] = [t for t in s["attempts"] if now - t < 3600]
+    if len(s["attempts"]) >= 2:
+        return "rate_limit"
+    if s["attempts"] and now - s["attempts"][-1] < 1800:
+        return "cooldown"
+    return None
+
+
+def arm(store, s):
+    # Pre-arm the breaker. A crash must never grant a free retry.
+    s["attempts"].append(int(time.time()))
+    s.update(circuit=True, streak=0)
+    record(store, s, "restart_pending")
+
+
+def revive(store, s, key, slot):
+    """Start the missing daemon. This never touches the browser or a running process."""
+    if slot is None:
+        return record(store, s, "unconfirmed_schedule", True)
+    reason = limited(s)
+    if reason:
+        return record(store, s, reason, True)
+    try:
+        with upstream.Store().lock("usage", blocking=False):
+            # A daemon being replaced by its owner also refuses connections briefly.
+            time.sleep(5)
+            observed = probe()
+            s["health"] = observed[0]
+            if observed[:2] == ("ready", key):
+                return record(store, s, "reconnected")
+            if observed[:2] != (REFUSED, key) or scheduled_slot() != slot:
+                return record(store, s, "changed", True)
+            daemon = managed_daemon()
+            if daemon is None:
+                return record(store, s, "daemon_unmanaged", True)
+            arm(store, s)
+            if start_daemon(daemon, key):
+                s.update(circuit=False, health="ready")
+                return record(store, s, "recovered")
+            return record(store, s, "daemon_start_failed", True)
+    except ERRORS as error:
+        reason = "busy" if str(error) == "DEPENDENCY_BUSY" else "unknown"
+        record(store, s, "daemon_start_failed" if s["circuit"] else reason, True)
+
+
 def tick(store, s):
     health, key, activity = probe()
     s["health"] = health
@@ -285,18 +367,17 @@ def tick(store, s):
     successive = slot is not None and s.get("slot") == slot - 600 and key == s.get("binding")
     s["streak"] = min(2, s["streak"] + 1) if health == DOWN and successive else int(health == DOWN)
     s.update(binding=key, slot=slot)
+    if health == REFUSED:
+        return revive(store, s, key, slot)
     if health != DOWN:
         return record(store, s, health, health != "ready")
     if slot is None:
         return record(store, s, "unconfirmed_schedule", True)
     if s["streak"] < 2:
         return record(store, s, "observing")
-    now = int(time.time())
-    s["attempts"] = [t for t in s["attempts"] if now - t < 3600]
-    if len(s["attempts"]) >= 2:
-        return record(store, s, "rate_limit", True)
-    if s["attempts"] and now - s["attempts"][-1] < 1800:
-        return record(store, s, "cooldown", True)
+    reason = limited(s)
+    if reason:
+        return record(store, s, reason, True)
     if activity != "idle":
         return record(store, s, "busy", True)
     try:
@@ -316,10 +397,7 @@ def tick(store, s):
                     if observed[:2] == ("ready", key):
                         return record(store, s, "reconnected")
                     return record(store, s, "changed", True)
-            # Pre-arm the breaker. A crash must never grant a free retry.
-            s["attempts"].append(int(time.time()))
-            s.update(circuit=True, streak=0)
-            record(store, s, "restart_pending")
+            arm(store, s)
             if restart(target, key):
                 s.update(circuit=False, health="ready")
                 return record(store, s, "recovered")
