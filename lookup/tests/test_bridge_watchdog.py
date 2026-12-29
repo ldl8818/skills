@@ -37,7 +37,7 @@ class Watchdog(unittest.TestCase):
         self.idle = self.enterContext(patch.object(w, "idle", return_value=TARGET))
         self.restart = self.enterContext(patch.object(w, "restart", return_value=True))
         self.daemon = self.enterContext(patch.object(w, "managed_daemon", return_value=Path("daemon.js")))
-        self.start = self.enterContext(patch.object(w, "start_daemon", return_value=True))
+        self.start = self.enterContext(patch.object(w, "start_daemon", return_value="recovered"))
         self.enterContext(patch.object(w.time, "sleep"))
         self.slot = self.enterContext(patch.object(w, "scheduled_slot", return_value=600))
         self.now = self.enterContext(patch.object(w.time, "time", return_value=10000))
@@ -201,7 +201,7 @@ class Watchdog(unittest.TestCase):
             with self.assertRaises(w.upstream.MaintenanceError):
                 with w.upstream.Store().lock("usage", shared=True, blocking=False):
                     self.fail("lost usage lock")
-            return True
+            return "recovered"
         self.start.side_effect = check
         out = self.run_once()
         self.assertIn("recovered", out)
@@ -244,7 +244,7 @@ class Watchdog(unittest.TestCase):
 
     def test_daemon_start_failure_trips_circuit(self):
         self.probe.return_value = REFUSED
-        for failure in (False, OSError("sensitive diagnostic")):
+        for failure in ("daemon_start_failed", OSError("sensitive diagnostic")):
             self.start.reset_mock()
             self.start.side_effect = [failure]
             out = self.run_once()
@@ -255,6 +255,37 @@ class Watchdog(unittest.TestCase):
             self.assertNotIn("notice", self.run_once())
             self.start.assert_called_once()
             self.store.write(w.STATE, dict(attempts=[], streak=0, circuit=False, events=[], alert=None))
+
+    def test_started_daemon_without_browser_keeps_circuit_closed(self):
+        self.probe.return_value = REFUSED
+        self.start.return_value = "daemon_started"
+        out = self.run_once()
+        self.assertIn("notice", out)
+        self.assertIn("ego-lite 未连接", out)
+        self.assertNotIn("熔断", out)
+        state = w.load(self.store)
+        self.assertEqual((state["circuit"], state["health"], state["attempts"]), (False, w.DOWN, [10000]))
+        # The browser stays closed: one notice only, and the start counts towards the cooldown.
+        self.probe.return_value = DOWN
+        for result in ("observing", "cooldown"):
+            self.assertNotIn("notice", self.run_once())
+            self.assertEqual(w.load(self.store)["last"]["result"], result)
+        self.restart.assert_not_called()
+        # The existing two-round path takes over after the cooldown.
+        self.now.return_value = 11800
+        self.assertIn("recovered", self.run_once())
+        self.restart.assert_called_once()
+        self.start.assert_called_once()
+
+    def test_browser_returning_after_daemon_start_is_ready_next_round(self):
+        self.probe.return_value = REFUSED
+        self.start.return_value = "daemon_started"
+        self.run_once()
+        self.probe.return_value = READY
+        self.assertNotIn("notice", self.run_once())
+        state = w.load(self.store)
+        self.assertEqual((state["last"]["result"], state["circuit"], state["alert"]), ("ready", False, None))
+        self.restart.assert_not_called()
 
     def test_daemon_shares_cooldown_and_rate_limit(self):
         self.probe.return_value = REFUSED
@@ -404,12 +435,12 @@ server.listen(Number(process.env.FIXTURE_PORT), '127.0.0.1', () => fs.writeFileS
                 port = owner.getsockname()[1]
                 env = dict(FIXTURE_PORT=str(port), AGENT_AUTOLOOP_TOKEN="secret")
                 with patch.dict(os.environ, env), patch.object(w, "probe", side_effect=lambda: ("status_unavailable", None, "unknown")):
-                    self.assertFalse(w.start_daemon(daemon, "bound"))
+                    self.assertEqual(w.start_daemon(daemon, "bound"), "daemon_start_failed")
                 self.assertFalse(started.exists())
                 # The process that took the port is untouched.
                 socket.create_connection(("127.0.0.1", port), timeout=2).close()
             with patch.dict(os.environ, env), patch.object(w, "probe", side_effect=probe):
-                self.assertTrue(w.start_daemon(daemon, "bound"))
+                self.assertEqual(w.start_daemon(daemon, "bound"), "recovered")
             info = json.loads(started.read_text())
             self.addCleanup(lambda: os.waitpid(info["pid"], 0))
             self.addCleanup(os.kill, info["pid"], signal.SIGTERM)
@@ -421,17 +452,23 @@ server.listen(Number(process.env.FIXTURE_PORT), '127.0.0.1', () => fs.writeFileS
             popen.return_value.poll.return_value = None
             clock.side_effect = range(0, 10000, 10)
             probe.side_effect = [REFUSED, DOWN, READY]
-            self.assertTrue(w.start_daemon(Path("daemon.js"), "bound"))
-            for never in (DOWN, ("ready", "other", "unchecked")):
+            self.assertEqual(w.start_daemon(Path("daemon.js"), "bound"), "recovered")
+            for never, result in [(DOWN, "daemon_started"), (REFUSED, "daemon_start_failed"),
+                                  (("status_unavailable", None, "unknown"), "daemon_start_failed"),
+                                  ((w.DOWN, "other", "idle"), "daemon_start_failed"),
+                                  (("ready", "other", "unchecked"), "daemon_start_failed")]:
                 clock.side_effect = range(0, 10000, 10)
                 probe.side_effect = None
                 probe.return_value = never
-                self.assertFalse(w.start_daemon(Path("daemon.js"), "bound"))
+                self.assertEqual(w.start_daemon(Path("daemon.js"), "bound"), result)
             # Lost the port race to a matching daemon whose extension is still connecting.
             popen.return_value.poll.return_value = 69
             clock.side_effect = range(0, 10000, 10)
+            probe.side_effect = [REFUSED, READY]
+            self.assertEqual(w.start_daemon(Path("daemon.js"), "bound"), "daemon_start_failed")
+            clock.side_effect = range(0, 10000, 10)
             probe.side_effect = [DOWN, READY]
-            self.assertTrue(w.start_daemon(Path("daemon.js"), "bound"))
+            self.assertEqual(w.start_daemon(Path("daemon.js"), "bound"), "recovered")
             popen.return_value.kill.assert_not_called()
             popen.return_value.terminate.assert_not_called()
 

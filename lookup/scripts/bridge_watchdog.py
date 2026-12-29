@@ -195,6 +195,7 @@ def managed_daemon():
 
 
 def start_daemon(daemon, key):
+    """Return recovered, daemon_started (only the extension is missing) or daemon_start_failed."""
     # Same launch as OpenCLI's own spawnDaemonProcess. If another process takes
     # the port first, the new daemon exits by itself; never stop the owner.
     env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_AUTOLOOP_")}
@@ -203,16 +204,19 @@ def start_daemon(daemon, key):
     # The extension reconnects on its own schedule. Stay well inside the hub's
     # 6-minute limit for the whole round.
     deadline = time.monotonic() + 120
+    result = "daemon_start_failed"
     while time.monotonic() < deadline:
         time.sleep(2)
         exited = child.poll() is not None
         health, binding, _ = probe()
         if health == "ready" and binding == key:
-            return True
+            return "recovered"
+        # DOWN needs a valid answer from a daemon of the managed version.
+        result = "daemon_started" if (health, binding) == (DOWN, key) else "daemon_start_failed"
         # Without our daemon, only a matching one still awaiting its extension is worth waiting for.
-        if exited and (health, binding) != (DOWN, key):
-            return False
-    return False
+        if exited and result != "daemon_started":
+            break
+    return result
 
 
 def receipt(reason, circuit=False):
@@ -225,7 +229,8 @@ def receipt(reason, circuit=False):
         "invalid_state": "本机账本不可读，请核查后再恢复巡检。",
         "storage": "无法读写巡检状态，已停止处置。请检查账本和目录权限。",
         "recovery_failed": "无法确认原应用已恢复连接，请检查原实例。",
-        "daemon_start_failed": "已尝试拉起本机 OpenCLI daemon，但原绑定未恢复就绪，请检查 19825 端口与 ego-lite 扩展。",
+        "daemon_started": "OpenCLI daemon 已拉起，但 ego-lite 未连接。打开 ego-lite 即可恢复；若持续断连，冷却结束后按断连流程处理。",
+        "daemon_start_failed": "已尝试拉起本机 OpenCLI daemon，但它没有正常响应，请检查 19825 端口占用与本机安装。",
         "daemon_unmanaged": "本机 OpenCLI daemon 未运行，且当前不是 lookup 托管版本，未自动拉起。",
         "interrupted": "上次恢复被中断，请先核实原实例。",
         "status_unavailable": "无法读取本机 OpenCLI Bridge 状态，请检查共享 daemon。",
@@ -345,10 +350,13 @@ def revive(store, s, key, slot):
             if daemon is None:
                 return record(store, s, "daemon_unmanaged", True)
             arm(store, s)
-            if start_daemon(daemon, key):
+            result = start_daemon(daemon, key)
+            if result == "recovered":
                 s.update(circuit=False, health="ready")
-                return record(store, s, "recovered")
-            return record(store, s, "daemon_start_failed", True)
+            elif result == "daemon_started":
+                # The daemon works; a closed browser is left to the two-round restart path.
+                s.update(circuit=False, health=DOWN)
+            return record(store, s, result, result != "recovered")
     except ERRORS as error:
         reason = "busy" if str(error) == "DEPENDENCY_BUSY" else "unknown"
         record(store, s, "daemon_start_failed" if s["circuit"] else reason, True)
