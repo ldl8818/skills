@@ -151,7 +151,7 @@ flowchart TB
 
 职责、加载与新候选准入统一见 [任务选路.md](references/任务选路.md#职责与加载边界)。lookup 保留一个通用入口，底层工具负责执行；有竞争性的通用路由 Skill 不同时加入自动发现，上游包与原始描述保持完整。
 
-OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上游文件的 [中间层](references/opencli-windows.md#中间层适配)；本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander，也不停止或替换 daemon（仅可选的 Bridge 巡检会在 daemon 未运行时拉起托管版本）；薄入口固定 Profile、总等待预算与认证范围，把需要页面的命令放进自有 Space，并可裁剪输出字段。版本升级须核对实际命令与受影响场景。
+OpenCLI 独立于 Agent，版本由 lookup 托管，本地定制放在不改上游文件的 [中间层](references/opencli-windows.md#中间层适配)；本机升级与执行接口见 [执行与升级边界](references/opencli-windows.md)。lookup 不修改 Commander，也不停止或替换 daemon（仅可选的 Bridge 巡检会在 daemon 未运行时拉起托管版本，ego-lite 也没开时一并打开）；薄入口固定 Profile、总等待预算与认证范围，把需要页面的命令放进自有 Space，并可裁剪输出字段。版本升级须核对实际命令与受影响场景。
 
 ## 本体与上游更新
 

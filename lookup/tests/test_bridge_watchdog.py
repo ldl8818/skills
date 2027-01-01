@@ -277,6 +277,51 @@ class Watchdog(unittest.TestCase):
         self.restart.assert_called_once()
         self.start.assert_called_once()
 
+    def test_closed_browser_opens_in_the_same_round(self):
+        closed = (IDENTITY[0], None, IDENTITY)
+        self.probe.return_value = REFUSED
+        self.start.return_value = "daemon_started"
+        self.idle.return_value = closed
+
+        def check(target, key):
+            self.assertEqual((target, key), (closed, "bound"))
+            state = w.load(self.store)
+            self.assertEqual((state["circuit"], state["attempts"]), (True, [10000]))
+            return True
+        self.restart.side_effect = check
+        self.assertNotIn("notice", self.run_once())
+        self.restart.assert_called_once()
+        state = w.load(self.store)
+        self.assertEqual((state["last"]["result"], state["health"], state["circuit"], state["attempts"]),
+                         ("recovered", "ready", False, [10000]))
+
+    def test_closed_browser_launch_failure_trips_circuit(self):
+        self.probe.return_value = REFUSED
+        self.start.return_value = "daemon_started"
+        self.idle.return_value = (IDENTITY[0], None, IDENTITY)
+        for failure in ([False], OSError("sensitive diagnostic")):
+            with self.subTest(failure=failure):
+                (self.store.root / w.STATE).unlink(missing_ok=True)
+                self.restart.side_effect = failure
+                out = self.run_once()
+                self.assertIn("恢复已熔断", out)
+                self.assertNotIn("sensitive", out)
+                state = w.load(self.store)
+                self.assertEqual((state["last"]["result"], state["circuit"]), ("recovery_failed", True))
+
+    def test_running_or_unverifiable_browser_is_left_alone_after_daemon_start(self):
+        self.probe.return_value = REFUSED
+        self.start.return_value = "daemon_started"
+        for found, result in [(TARGET, "daemon_started"), ("foreground", "daemon_started"),
+                              ("busy", "daemon_started"), (OSError("sensitive diagnostic"), "unknown")]:
+            with self.subTest(found=found):
+                (self.store.root / w.STATE).unlink(missing_ok=True)
+                self.idle.side_effect = [found]
+                self.assertIn("notice", self.run_once())
+                state = w.load(self.store)
+                self.assertEqual((state["last"]["result"], state["circuit"]), (result, False))
+        self.restart.assert_not_called()
+
     def test_browser_returning_after_daemon_start_is_ready_next_round(self):
         self.probe.return_value = REFUSED
         self.start.return_value = "daemon_started"

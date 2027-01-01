@@ -229,7 +229,7 @@ def receipt(reason, circuit=False):
         "invalid_state": "本机账本不可读，请核查后再恢复巡检。",
         "storage": "无法读写巡检状态，已停止处置。请检查账本和目录权限。",
         "recovery_failed": "无法确认原应用已恢复连接，请检查原实例。",
-        "daemon_started": "OpenCLI daemon 已拉起，但 ego-lite 未连接。打开 ego-lite 即可恢复；若持续断连，冷却结束后按断连流程处理。",
+        "daemon_started": "OpenCLI daemon 已拉起，但 ego-lite 未连接。它正在运行或有任务占用，本次未动它；若持续断连，冷却结束后按断连流程处理。",
         "daemon_start_failed": "已尝试拉起本机 OpenCLI daemon，但它没有正常响应，请检查 19825 端口占用与本机安装。",
         "daemon_unmanaged": "本机 OpenCLI daemon 未运行，且当前不是 lookup 托管版本，未自动拉起。",
         "interrupted": "上次恢复被中断，请先核实原实例。",
@@ -330,7 +330,7 @@ def arm(store, s):
 
 
 def revive(store, s, key, slot):
-    """Start the missing daemon. This never touches the browser or a running process."""
+    """Start the missing daemon, then ego-lite if it is closed. Never touch a running process."""
     if slot is None:
         return record(store, s, "unconfirmed_schedule", True)
     reason = limited(s)
@@ -351,15 +351,21 @@ def revive(store, s, key, slot):
                 return record(store, s, "daemon_unmanaged", True)
             arm(store, s)
             result = start_daemon(daemon, key)
+            if result == "daemon_started":
+                # The daemon works. From here only a failed launch may trip the breaker;
+                # a running browser is left to the two-round restart path.
+                s.update(circuit=False, health=DOWN)
+                target = idle()
+                if not isinstance(target, str) and target[1] is None:
+                    s["circuit"] = True
+                    result = "recovered" if restart(target, key) else "recovery_failed"
             if result == "recovered":
                 s.update(circuit=False, health="ready")
-            elif result == "daemon_started":
-                # The daemon works; a closed browser is left to the two-round restart path.
-                s.update(circuit=False, health=DOWN)
             return record(store, s, result, result != "recovered")
     except ERRORS as error:
         reason = "busy" if str(error) == "DEPENDENCY_BUSY" else "unknown"
-        record(store, s, "daemon_start_failed" if s["circuit"] else reason, True)
+        failure = "recovery_failed" if s["health"] == DOWN else "daemon_start_failed"
+        record(store, s, failure if s["circuit"] else reason, True)
 
 
 def tick(store, s):
