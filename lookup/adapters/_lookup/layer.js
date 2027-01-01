@@ -36,6 +36,7 @@ export function edit(code, changes) {
  *                             when(code) picks one in-page script; edit lists passages to change;
  *                             result(value, ctx, code) sees or replaces what the changed script returned.
  *                             It must run at least once unless needed(ctx) is false.
+ *   goto(url)                 address to open instead of the one the stock command asks for
  *   result(value, ctx)        sees every page result
  *   run(next, ctx)            surrounds the whole stock run
  *   after(rows, ctx)          adds fields to the final result; ctx.stockModule(file) loads a stock neighbour
@@ -86,6 +87,7 @@ export function extend(key, spec) {
             const value = Reflect.get(target, name, target);
             if (typeof value !== 'function') return value;
             if (name === 'evaluate' || name === 'evaluateOnce') return evaluate(name);
+            if (name === 'goto' && spec.goto) return (url, ...rest) => target.goto(spec.goto(url), ...rest);
             return name === 'getInterceptedRequests' ? requests : value.bind(target);
         } });
         const next = () => stock.func(watched, spec.kwargs ? spec.kwargs(kwargs) : kwargs, debug);

@@ -64,7 +64,7 @@ images image_urls url access_url likes collects comments shares published_at pub
 SENSITIVE = re.compile(r"(?:^|[_-])(?:token|key|secret|password|cookie|session|signature|auth|credential)(?:$|[_-])", re.I)
 WEIXIN_SIGNED_PARAMS = frozenset({"signature", "poc_token", "exportkey", "pass_ticket"})
 FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
-XHS_ID = re.compile(r"/(?:explore|discovery/item)/([a-fA-F0-9]{24})/?")
+XHS_ID = re.compile(r"/(?:explore|discovery/item|search_result)/([a-fA-F0-9]{24})/?")
 LOCK = threading.RLock()
 
 class TTLCache(OrderedDict):

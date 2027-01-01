@@ -179,9 +179,40 @@ test('session: every command that signs, writes included, is wired to its site',
     'linkedin/search': 'linkedin', 'linkedin-learning/search': 'linkedin', 'maimai/search-talents': 'maimai' })) assert.equal(sessions[key], session, key);
 });
 
+// The passages of the stock search script that lookup changes.
+const DOUYIN_SEARCH = `(() => { const collectCards = () => {
+      const cards = [];
+      const lis = document.querySelectorAll('[data-e2e="scroll-list"] li');
+      for (const li of lis) {
+        const a = li.querySelector('a[href*="/video/"]');
+        if (!a) continue;
+        const leafTexts = [];
+        for (const el of li.querySelectorAll('*')) {
+          const t = (el.textContent || '').trim();
+          if (t) leafTexts.push(t);
+        }
+        cards.push({ href: a.getAttribute('href') || '', leafTexts });
+      }
+      return cards;
+    }; return collectCards(); })()`;
+
+test('Douyin search: reads videos from the general results, not AI answers or related searches', async () => {
+  const card = (id, ...texts) => ({ id: 'waterfall_item_' + id, querySelectorAll: () => texts.map(textContent => ({ textContent })) });
+  const cards = [card('7000000000000000001', '生成回答', '合成回答'), card('123456', '01:00', '百科'),
+    card('7000000000000000002', '01:34', '381', '合成视频', '@', '合成作者', '· 2026年5月2日'), card('7000000000000000003', '相关搜索', '合成词')];
+  const opened = [];
+  const page = { goto: async url => { opened.push(url); }, evaluate: async code => plain(vm.runInNewContext(code,
+    { document: { querySelectorAll: selector => selector === '[id^="waterfall_item_"]' ? cards : [] } })) };
+  let seen;
+  bodies.set('douyin/search', async page => { await page.goto('https://www.douyin.com/search/a%3Ftype%3Dvideo?type=video'); seen = await page.evaluate(DOUYIN_SEARCH); return []; });
+  await run('douyin/search', page);
+  assert.deepEqual(opened, ['https://www.douyin.com/search/a%3Ftype%3Dvideo']);
+  assert.deepEqual(seen, [{ href: '/video/7000000000000000002', leafTexts: ['01:34', '381', '合成视频', '@', '合成作者', '2026年5月2日'] }]);
+});
+
 test('Douyin: a missing count is unknown and a real zero stays zero', async () => {
-  bodies.set('douyin/search', async () => [{ url: 'u', plays: 0, likes: 0, comments: 0, shares: 0 }, { url: 'v', plays: 0, likes: 7, comments: 0, shares: 0 }]);
-  assert.deepEqual((await run('douyin/search', {})).map(row => [row.plays, row.likes, row.comments, row.shares]), [[null, null, null, null], [null, 7, null, null]]);
+  bodies.set('douyin/search', async page => { await page.evaluate(DOUYIN_SEARCH); return [{ url: 'u', plays: 0, likes: 0, comments: 0, shares: 0 }, { url: 'v', plays: 0, likes: 7, comments: 0, shares: 0 }]; });
+  assert.deepEqual((await run('douyin/search', { evaluate: async () => null })).map(row => [row.plays, row.likes, row.comments, row.shares]), [[null, null, null, null], [null, 7, null, null]]);
   const answers = value => ({ evaluateOnce: async () => ({ httpStatus: 200, data: structuredClone(value) }) });
   bodies.set('douyin/detail', async page => { await page.evaluateOnce('fetch'); return [{ aweme_id: '7', digg: 0, comment: 0, collect: 0, share: 0 }]; });
   const [row] = await run('douyin/detail', answers({ aweme_detail: { aweme_id: '7', statistics: { digg_count: 0, comment_count: 3 } } }));

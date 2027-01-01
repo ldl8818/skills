@@ -36,6 +36,17 @@ class LookupMCPTests(unittest.TestCase):
         self.assertNotIn("secret",str(out))
         self.assertIn("xsec_token",m.xhs_target(CANONICAL))
 
+    def test_xhs_search_result_link_can_be_read_back(self):
+        bare = f"https://www.xiaohongshu.com/search_result/{NOTE}"
+        data = {"ok": True, "data": [{"title": "synthetic", "access_url": bare + "?xsec_token=synthetic&xsec_source="}]}
+        with patch.object(m, "execute", return_value=(0, json.dumps(data).encode(), b"")) as run:
+            url = m.search_platform("xiaohongshu", "test", 1)["data"][0]["url"]
+            self.assertEqual(url, bare)
+            m.read_url(url)
+            self.assertIn("xsec_token=synthetic", str(run.call_args))
+            m.read_comments(url, 3)
+            self.assertIn("xsec_token=synthetic", str(run.call_args))
+
     def test_invalid_and_private_urls(self):
         for url in ("http://example.com","https://127.0.0.1/","https://localhost/","https://[::1]/","https://user@example.com/","https://example.com:444/","https://evil.local/","https://example.com/\n"):
             with self.assertRaises(ValueError):
