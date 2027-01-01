@@ -1131,7 +1131,7 @@ def _client_skill_dirs():
             if clients:
                 return tuple(f'{client}/skills' for client in clients)
     return ('.agents/skills', '.codex/skills', '.claude/skills', '.gemini/skills',
-            '.grok/skills', '.workbuddy-ai/skills', '.gemini/config/skills',
+            '.grok/skills', '.workbuddy-ai/skills', '.hermes/skills', '.dsh/skills', '.gemini/config/skills',
             '.gemini/antigravity/skills', '.gemini/antigravity-cli/skills')
 
 

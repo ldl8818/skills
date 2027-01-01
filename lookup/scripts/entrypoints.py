@@ -12,8 +12,9 @@ import sys
 import tempfile
 import uuid
 
-CLIENTS = ('.agents', '.codex', '.claude', '.gemini', '.grok', '.workbuddy-ai',
+CLIENTS = ('.agents', '.codex', '.claude', '.gemini', '.grok', '.workbuddy-ai', '.hermes', '.dsh',
            '.gemini/config', '.gemini/antigravity', '.gemini/antigravity-cli')
+SHARED_CLIENTS = ('.codex', '.dsh', '.grok')
 INTERNAL = ('agent-reach', 'opencli', 'opencli-browser', 'opencli-usage',
             'opencli-adapter-author', 'opencli-autofix', 'smart-search', 'ego-browser', 'web-access')
 
@@ -215,7 +216,7 @@ def _migrate(home, lookup, storage, *, create_lookup=True):
                 or (home / '.gemini/config/skills/lookup').exists()
             )
             for row in rows:
-                if row['client'] == '.codex' and (
+                if row['client'] in SHARED_CLIENTS and (
                     any(r['client'] == '.agents' and r['lookup'] == 'ready' for r in rows)
                     or (home / '.agents/skills/lookup').exists()
                 ):
@@ -266,7 +267,7 @@ def is_clean(rows):
     return bool(rows) and all(
         not row['competing'] and (
             row['lookup'] == 'ready'
-            or (row['client'] == '.codex' and row['lookup'] == 'missing' and shared_ready)
+            or (row['client'] in SHARED_CLIENTS and row['lookup'] == 'missing' and shared_ready)
             or (row['client'] in ('.gemini/antigravity', '.gemini/antigravity-cli')
                 and row['lookup'] == 'missing' and antigravity_shared)
         ) for row in rows
@@ -308,8 +309,17 @@ def install_guard(home, lookup, *, load=True):
             raise EntryError('guard_directory_symlink_rejected')
     guard_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    label = GUARD_LABEL
-    script_path = guard_dir / 'lookup-entry-guard'
+    launch_dir = home / 'Library/LaunchAgents'
+    primary = launch_dir / f'{GUARD_LABEL}.plist'
+    legacy = launch_dir / f'{LEGACY_GUARD_LABEL}.plist'
+    for link in (primary, legacy):
+        if existing(link) and (not link.is_symlink() or link.resolve() != guard_dir / link.name):
+            raise EntryError('guard_launch_agent_conflict_no_changes')
+    # Existing localized installations may require both names to stay localized.
+    localized = legacy.is_symlink() and not primary.is_symlink()
+    label = LEGACY_GUARD_LABEL if localized else GUARD_LABEL
+    launch_link = legacy if localized else primary
+    script_path = guard_dir / ('lookup-技能入口守卫' if localized else 'lookup-entry-guard')
     plist_src = guard_dir / f'{label}.plist'
     for candidate in (script_path, plist_src):
         if candidate.is_symlink():
@@ -346,20 +356,18 @@ def install_guard(home, lookup, *, load=True):
     }
     plist_src.write_bytes(plistlib.dumps(plist_data))
     plist_src.chmod(0o644)
-    launch_link = home / 'Library/LaunchAgents' / f'{label}.plist'
-    legacy_link = home / 'Library/LaunchAgents' / f'{LEGACY_GUARD_LABEL}.plist'
     loaded = False
     if sys.platform == 'darwin':
         launch_link.parent.mkdir(parents=True, exist_ok=True)
-        if launch_link.is_symlink() or launch_link.exists():
-            launch_link.unlink()
-        launch_link.symlink_to(plist_src)
+        if not launch_link.is_symlink():
+            launch_link.symlink_to(plist_src)
         if load:
             uid = str(os.getuid())
-            subprocess.run(['launchctl', 'bootout', f'gui/{uid}/{LEGACY_GUARD_LABEL}'],
+            other_label = GUARD_LABEL if localized else LEGACY_GUARD_LABEL
+            subprocess.run(['launchctl', 'bootout', f'gui/{uid}/{other_label}'],
                            capture_output=True, check=False)
-            if legacy_link.is_symlink() or legacy_link.exists():
-                legacy_link.unlink()
+            if not localized and legacy.is_symlink():
+                legacy.unlink()
             subprocess.run(['launchctl', 'bootout', f'gui/{uid}/{label}'],
                            capture_output=True, check=False)
             res = subprocess.run(['launchctl', 'bootstrap', f'gui/{uid}', str(launch_link)],

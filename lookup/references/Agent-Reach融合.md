@@ -115,9 +115,15 @@ python3 scripts/entrypoints.py guard --lookup-root /absolute/lookup --quiet
 python3 scripts/entrypoints.py install-guard --lookup-root /absolute/lookup
 ```
 
-`guard` 仅迁移或去重竞争入口，绝不向第三方应用新建的客户端目录写入新的 `lookup` 软链；对同一外部不可变目标版本（且归档软链仍指向该目标）的重复软链直接去重移除，同时自动清理指向已删除旧版应用包的悬空归档软链及已识别的悬空竞争软链。若已有维护进程持有锁，则静默退出不抢锁。`install-guard` 仅用于 macOS（非 macOS 未传 `--no-load` 时返回失败），生成可移植 `launchd` 守卫（`com.lookup.entry-guard`，加载时自动清理旧中文 Label）：`WatchPaths` 只取 `CLIENTS` 中已存在的 `<客户端>/skills` 与 Ego 目录，不监听客户端根目录（避免应用状态目录持续写入导致守卫高频空跑）；之后新建的 `skills` 目录由每小时一次的 `StartInterval` 兜底扫描覆盖，新增客户端目录后重跑 `install-guard` 即可纳入实时监听。解释器优先使用 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不存在时退回当前解释器），避免 `brew upgrade` 后版本化 Cellar 路径失效。
+`guard` 仅迁移或去重竞争入口，绝不向第三方应用新建的客户端目录写入新的 `lookup` 软链；对同一外部不可变目标版本（且归档软链仍指向该目标）的重复软链直接去重移除，同时自动清理指向已删除旧版应用包的悬空归档软链及已识别的悬空竞争软链。若已有维护进程持有锁，则静默退出不抢锁。
 
-apply 只处理已有客户端目录中的已识别竞争入口，保留其原始来源与恢复记录到 `~/.local/share/lookup/execution-skills/`，并给这些客户端建立直达同一 lookup 源码的单跳链接。首次安装尚无客户端目录时只创建共享入口。同名 lookup 真目录与选定源码不同、链接指向其他源码或保留目标冲突时保持原状，不覆盖；选定目录本身作为唯一源码时可直接使用。它不安装尚不存在的客户端，不修改应用自带 Skill 或插件缓存。
+`install-guard` 在 macOS 上加载事件守卫。新装默认使用 `com.lookup.entry-guard`。仅有受管中文启动链接时，更新保留 `com.lookup.技能入口守卫` 和中文脚本名。两个受管链接并存时加载默认服务并移除旧链接。若同名文件或链接不属于此守卫，停止安装。非 macOS 平台只支持 `--no-load` 生成文件。
+
+`WatchPaths` 只取 `CLIENTS` 中已存在的 `<客户端>/skills` 与 Ego 目录，不监听客户端根目录（避免应用状态目录持续写入导致守卫高频空跑）；之后新建的 `skills` 目录由每小时一次的 `StartInterval` 兜底扫描覆盖，新增客户端目录后重跑 `install-guard` 即可纳入实时监听。解释器优先使用 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不存在时退回当前解释器），避免 `brew upgrade` 后版本化 Cellar 路径失效。
+
+`apply` 只处理已有客户端目录中的已识别竞争入口，保留其原始来源与恢复记录到 `~/.local/share/lookup/execution-skills/`，并给这些客户端建立直达同一 lookup 源码的单跳链接。首次安装尚无客户端目录时只创建共享入口。同名 lookup 真目录与选定源码不同、链接指向其他源码或保留目标冲突时保持原状，不覆盖；选定目录本身作为唯一源码时可直接使用。它不安装尚不存在的客户端，不修改应用自带 Skill 或插件缓存。
+
+Hermes 默认实例使用 `~/.hermes/skills/lookup`，独立 Profile 各自配置。DeepSeek Harness、Grok 和 Codex 优先复用 `~/.agents/skills/lookup`。有共享入口时，`apply` 跳过重复链接，`audit` 允许这些客户端的本地链接显示 `missing`。同名冲突或 `ego-browser` 等独立入口仍会使检查失败。尚未安装 Grok 时无需创建 `~/.grok/skills`。
 
 共享真身与客户端软链同批迁出时，先解析整批链接，再将归档链接映射到对应的归档真身。迁移完成前检查来源可读；中途失败恢复原目录与原始链接。重复执行不重复迁移；原发现位置以后重新注册新版时，旧归档仍指向原来保存的版本。
 

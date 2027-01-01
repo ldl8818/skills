@@ -27,6 +27,7 @@
 
 ## 最近完成
 
+- 2027-01-01 17:35：`lookup` 入口守卫补齐 Hermes 默认目录和 DeepSeek Harness，Grok 与 DeepSeek Harness 复用共享入口。保留已有中文服务名、仅监听现有 Skills 目录与 Ego 目录、每小时补扫。Mac mini 已重新加载，归档两个独立入口。36 项定向测试通过，Hermes 清单和 DeepSeek Harness 随包发现程序均只发现 `lookup`；Grok 仅在隔离 HOME 模拟后装与重复注册。
 - 2026-12-29 21:26：`lookup` Bridge 巡检可自动拉起未运行的 OpenCLI daemon：只有 19825 端口拒绝连接（`daemon_refused`）才拉起，超时与响应异常仍只通知；持独占使用锁复检后只启动托管版本，不停止或替换已有进程，与重开浏览器共用冷却、次数上限和熔断，原绑定 `ready` 才算恢复；daemon 已正常启动、仅浏览器未连接时记 `daemon_started`，只通知一次、不熔断，由连续两轮断连流程接手。
 - 2026-12-28 23:45：`lookup` 2.11.1：修复 YouTube 观看历史等 27 条命令因取出 Cookie 被 ego 拒绝而失败，改由页面自己填写登录令牌，`adapters check` 新增 `unsigned` 列出漏接命令；修复命令前带 `--` 时绕过 Space、升级后真实请求超时跳过回退、参数里出现站点名误触发该站点检查、审查期间重新部署适配文件被当成用户改动。MCP 改为按站点排队、最多三个站点并行，Space 与 Cookie 类失败给出明确原因和下一步；抖音缺失计数写成空值并保留真实的 0。同时合并重复的缓存、错误码与自动更新判断。
 - 2026-12-28 21:55：`lookup` 2.11.0：需要页面的 OpenCLI 站点命令全部改在 `ego-lite` 的自有 Space 内执行，沿用已登录账号，用完只关该 Space，不再经扩展弹出临时窗口；不需要页面的仍直接取。规则由 `scripts/opencli-space.mjs` 与 runner 强制，`opencli browser` 与调用者指定的 CDP 地址一律拒绝；人工登录改用 `scripts/ego-login.mjs`。去掉全部按 OpenCLI 版本号放行的判断，改由命令合约、中间层核对与真实请求决定；唯一例外是托管更新遇到大版本只提醒，由用户发起；旧的单平台原生加速实现退役。新增 `install-cli.py --opencli`，让系统 `opencli` 命令也走同一入口。两张架构图统一由 `assets/src/render.mjs` 渲染，版本或图源变化后未重画会被测试与自检拦下。
@@ -42,7 +43,6 @@
 - 2026-12-15 17:40：`lookup` 搜索路由改为单源：新增 `scripts/search_routes.py` 作为搜索 API 先后顺序唯一来源，MCP `search_web` 的降级链、工具描述与能力矩阵及 `multi` 分组均由其派生（MCP 海外链接入 Keenable／DuckDuckGo 免 Key 引擎、移除与文档不符的豆包；免 Key 引擎结果未知时继续下一路）；SKILL、search-routing、README、weixin-article、platform-routing 的路由链加 `search-route` 隐藏标记，由 `tests/test_search_routes_contract.py` 与 `selftest.sh` 默认模式校验；路由架构图升级 2.8.0 并随仓保存 HTML 源 `assets/src/`。
 - 2026-12-15 15:25：`lookup` 2.8.0 借鉴重构三项纯标准库搜索能力：新增 `search_ratelimit.py`（SQLite WAL 跨进程 Host 频控、429 钳制冷却、验证码检测与安全重定向，预留 `curl_cffi` 可选传输扩展点）、`search_results.py`（Bing／Yahoo／DDG 跳转链解包、规范化 URL 跨源去重、精简视图投影与原子本地归档按 ID 零开销回读）、`search_keyless.py`（`keenable`/`ddg`/`bing`/`wikipedia` 免 Key 通道，带 Key Keenable 按月免费额计数并在 `usage.paid=true` 时永久熔断）；`quota_guard.py` 补 `utc_hour` 周期与 `paid_detected` 永久熔断结算；`web-search.py` 新增 `multi` 并发搜索、`read` 本地回读与 `cooldown` 管理命令。
 - 2026-12-11 15:50：`neat-freak` 4.1.0 合并 Khazix `main@d7d6b2b`，6 个上游安装文件已对账。Mac Mini 通过盘点脚本隔离实测、25 项定向单测与 Codex 加载检查；新会话自然触发待验。
-- 2026-12-04 19:41：修复 lookup 入口守卫空跑：`install-guard` 的 `WatchPaths` 只取已存在的 `<客户端>/skills` 与 Ego 目录，去掉回退监听客户端根目录（`~/.gemini/antigravity` 等状态目录持续写入，实测守卫 30 分钟被拉起 93 次并带动系统后台项频繁登记）；新增每小时 `StartInterval` 兜底扫描，解释器固定为 Homebrew 稳定软链 `/opt/homebrew/bin/python3`（不再解析到版本化 Cellar 路径）。`test_entrypoints.py` 22 项通过，Mac Mini 已重跑 `install-guard` 部署，加载后 2 分钟观察期内未再触发（长期频率待观察）。
 - 2026-12-03 22:18：定版并落地跨客户端自管 `push` Skill（`push/` 1.1.0，`source: local`，67 行自包含正文 + 异常才读的 `references/异常处置.md`）：引入静态降噪、爆炸半径+语义风险三档（T0/T1/T2）、T2 语义分组自决与可选零成本本地 `ocr delegate rule`、防循环／防假绿／防混推／1.5x 熔断门禁；彻底删除 `commands/` 目录；同步升级本机 Alibaba OpenCodeReview 至 `v1.14.8` 并更新 `check` 适配器基线。
 - 2026-12-01 02:04：清除已退役 Skill 的孤儿 CI 工作流、历史版本标签、`README.md` 下载链接与 `.gitignore`／代码注释残留，不留档。
 - 2026-12-01 01:16：按新模板统一本仓 `AGENTS.md`、`README.md` 与 `ROADMAP.md`（迁为 6 节轻量快照）。

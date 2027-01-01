@@ -291,6 +291,85 @@ print(json.dumps(entries.migrate(*map(Path, sys.argv[2:]))), flush=True)
         receipt = json.loads((self.storage / 'entries.json').read_text())
         self.assertEqual(len(receipt['entries']), 1)
 
+    def test_hermes_and_shared_clients_survive_browser_registration_and_late_grok(self):
+        hermes = self.home / '.hermes/skills'
+        dsh = self.home / '.dsh/skills'
+        grok = self.home / '.grok/skills'
+        profile = self.home / '.hermes/profiles/isolated/skills'
+        for root in (hermes, dsh, profile):
+            root.mkdir(parents=True)
+        vendor = self.home / 'app/ego-browser'
+        vendor.mkdir(parents=True)
+        (vendor / 'SKILL.md').write_text('---\nname: ego-browser\n---\n')
+        for root in (hermes, dsh):
+            (root / 'ego-browser').symlink_to(vendor)
+        result = entries.migrate(self.home, self.lookup, self.storage)
+        self.assertEqual(result['migrated'], 2)
+        self.assertEqual(result['lookup_created'], 2)
+        self.assertEqual((hermes / 'lookup').resolve(), self.lookup)
+        self.assertEqual((self.shared / 'lookup').resolve(), self.lookup)
+        self.assertFalse(grok.parent.exists())
+        self.assertEqual(list(profile.iterdir()), [])
+        watched = self._install_guard()['watch_paths']
+        self.assertIn(str(dsh), watched)
+        self.assertIn(str(hermes), watched)
+        grok.mkdir(parents=True)
+        for root in (hermes, dsh, grok):
+            (root / 'ego-browser').symlink_to(vendor)
+        self.assertFalse(entries.is_clean(entries.inventory(self.home, self.lookup)))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = entries.main(['guard', '--home', str(self.home), '--lookup-root', str(self.lookup)])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual((result['migrated'], result['deduplicated']), (1, 2))
+        self.assertTrue(entries.is_clean(result['clients']))
+        self.assertIn(str(grok), self._install_guard()['watch_paths'])
+        self.assertEqual(entries.migrate(self.home, self.lookup, self.storage)['lookup_created'], 0)
+        for root in (dsh, grok):
+            self.assertFalse(entries.existing(root / 'lookup'))
+        for root in (hermes, dsh, grok):
+            self.assertFalse(entries.existing(root / 'ego-browser'))
+            self.assertEqual((self.storage / root.parent.name / 'ego-browser').resolve(), vendor)
+
+    def test_new_clients_reject_wrong_identity_and_do_not_mask_shared_conflicts(self):
+        (self.shared / 'lookup').symlink_to(self.lookup)
+        for client in ('.dsh', '.grok', '.hermes'):
+            root = self.home / client / 'skills'
+            wrong = root / 'ego-browser'
+            wrong.mkdir(parents=True)
+            (wrong / 'SKILL.md').write_text('---\nname: unrelated\n---\n')
+            with self.assertRaisesRegex(entries.EntryError, 'identity_mismatch'):
+                entries.migrate(self.home, self.lookup, self.storage, create_lookup=False)
+            wrong.rename(root / 'unrelated')
+            (root / 'lookup').mkdir()
+            self.assertFalse(entries.is_clean(entries.inventory(self.home, self.lookup)))
+            with self.assertRaisesRegex(entries.EntryError, 'lookup_entry_conflict'):
+                entries.migrate(self.home, self.lookup, self.storage)
+            (root / 'lookup').rename(root / 'other')
+            if client == '.hermes':
+                self.assertFalse(entries.is_clean(entries.inventory(self.home, self.lookup)))
+
+    def test_guard_refresh_preserves_managed_localized_name_and_rejects_foreign_link(self):
+        import plistlib
+        from unittest.mock import patch
+        directory = self.home / 'Library/LaunchAgents'
+        directory.mkdir(parents=True)
+        legacy = directory / 'com.lookup.技能入口守卫.plist'
+        legacy.symlink_to(self.home / '.local/share/lookup/entry-guard' / legacy.name)
+        with patch.object(entries.sys, 'platform', 'darwin'), patch.object(subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            payload = entries.install_guard(self.home, self.lookup)
+        self.assertTrue(payload['loaded'])
+        self.assertEqual(list(directory.iterdir()), [legacy])
+        self.assertEqual(plistlib.loads(legacy.read_bytes())['Label'], legacy.stem)
+        self.assertEqual(Path(payload['script']).name, 'lookup-技能入口守卫')
+        self.assertEqual(run.call_args.args[0][-1], str(legacy))
+        foreign = directory / 'com.lookup.entry-guard.plist'
+        foreign.symlink_to(self.lookup)
+        with self.assertRaisesRegex(entries.EntryError, 'guard_launch_agent_conflict'):
+            entries.install_guard(self.home, self.lookup, load=False)
+        self.assertEqual(foreign.resolve(), self.lookup)
+
     def _install_guard(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = entries.main(['install-guard', '--home', str(self.home), '--lookup-root', str(self.lookup), '--no-load'])
