@@ -123,7 +123,7 @@ python3 scripts/entrypoints.py install-guard --lookup-root /absolute/lookup
 
 `apply` 只处理已有客户端目录中的已识别竞争入口，保留其原始来源与恢复记录到 `~/.local/share/lookup/execution-skills/`，并给这些客户端建立直达同一 lookup 源码的单跳链接。首次安装尚无客户端目录时只创建共享入口。同名 lookup 真目录与选定源码不同、链接指向其他源码或保留目标冲突时保持原状，不覆盖；选定目录本身作为唯一源码时可直接使用。它不安装尚不存在的客户端，不修改应用自带 Skill 或插件缓存。
 
-Hermes 默认实例使用 `~/.hermes/skills/lookup`，独立 Profile 各自配置。DeepSeek Harness、Grok 和 Codex 优先复用 `~/.agents/skills/lookup`。有共享入口时，`apply` 跳过重复链接，`audit` 允许这些客户端的本地链接显示 `missing`。同名冲突或 `ego-browser` 等独立入口仍会使检查失败。尚未安装 Grok 时无需创建 `~/.grok/skills`。
+Hermes 默认实例使用 `~/.hermes/skills/lookup`，独立 Profile 各自配置。Kimi Code 的默认用户目录 `~/.kimi-code/skills` 纳入守卫，项目目录和自定义数据目录不在扫描范围内。Kimi Code、DeepSeek Harness、Grok 和 Codex 优先复用 `~/.agents/skills/lookup`。有共享入口时，`apply` 跳过重复链接，`audit` 允许这些客户端的本地链接显示 `missing`。同名冲突或 `ego-browser` 等独立入口仍会使检查失败。尚未安装 Grok 时无需创建 `~/.grok/skills`。
 
 共享真身与客户端软链同批迁出时，先解析整批链接，再将归档链接映射到对应的归档真身。迁移完成前检查来源可读；中途失败恢复原目录与原始链接。重复执行不重复迁移；原发现位置以后重新注册新版时，旧归档仍指向原来保存的版本。
 

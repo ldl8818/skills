@@ -331,9 +331,33 @@ print(json.dumps(entries.migrate(*map(Path, sys.argv[2:]))), flush=True)
             self.assertFalse(entries.existing(root / 'ego-browser'))
             self.assertEqual((self.storage / root.parent.name / 'ego-browser').resolve(), vendor)
 
+    def test_kimi_guard_isolates_user_registration_and_keeps_project_skills(self):
+        (self.shared / 'lookup').symlink_to(self.lookup)
+        user = self.home / '.kimi-code/skills'
+        project = self.home / 'work/.kimi-code/skills'
+        vendor = self.home / 'app/ego-browser'
+        vendor.mkdir(parents=True)
+        (vendor / 'SKILL.md').write_text('---\nname: ego-browser\n---\n')
+        for root in (user, project):
+            root.mkdir(parents=True)
+            (root / 'ego-browser').symlink_to(vendor)
+        watched = self._install_guard()['watch_paths']
+        self.assertIn(str(user), watched)
+        self.assertNotIn(str(project), watched)
+        self.assertFalse(entries.is_clean(entries.inventory(self.home, self.lookup)))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = entries.main(['guard', '--home', str(self.home), '--lookup-root', str(self.lookup)])
+        self.assertEqual(code, 0)
+        self.assertTrue(entries.is_clean(json.loads(out.getvalue())['clients']))
+        self.assertFalse(entries.existing(user / 'ego-browser'))
+        self.assertEqual((self.storage / '.kimi-code/ego-browser').resolve(), vendor)
+        self.assertEqual((project / 'ego-browser').resolve(), vendor)
+        self.assertEqual(entries.migrate(self.home, self.lookup, self.storage)['lookup_created'], 0)
+        self.assertFalse(entries.existing(user / 'lookup'))
+
     def test_new_clients_reject_wrong_identity_and_do_not_mask_shared_conflicts(self):
         (self.shared / 'lookup').symlink_to(self.lookup)
-        for client in ('.dsh', '.grok', '.hermes'):
+        for client in ('.dsh', '.grok', '.kimi-code', '.hermes'):
             root = self.home / client / 'skills'
             wrong = root / 'ego-browser'
             wrong.mkdir(parents=True)

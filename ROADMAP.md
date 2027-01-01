@@ -27,7 +27,7 @@
 
 ## 最近完成
 
-- 2027-01-01 17:35：`lookup` 入口守卫补齐 Hermes 默认目录和 DeepSeek Harness，Grok 与 DeepSeek Harness 复用共享入口。保留已有中文服务名、仅监听现有 Skills 目录与 Ego 目录、每小时补扫。Mac mini 已重新加载，归档两个独立入口。36 项定向测试通过，Hermes 清单和 DeepSeek Harness 随包发现程序均只发现 `lookup`；Grok 仅在隔离 HOME 模拟后装与重复注册。
+- 2027-01-01 17:39：`lookup` 入口守卫覆盖 Hermes 默认目录、DeepSeek Harness、Kimi Code 和 Grok，后三者复用共享入口。Mac mini 已保留中文服务名并重新加载，归档两个独立入口。37 项定向测试通过，Hermes 清单、DeepSeek Harness 随包发现程序和 Kimi Code 的 ACP 命令清单均只发现 `lookup`。Grok 仅在隔离 HOME 模拟后装与重复注册。
 - 2026-12-29 21:26：`lookup` Bridge 巡检可自动拉起未运行的 OpenCLI daemon：只有 19825 端口拒绝连接（`daemon_refused`）才拉起，超时与响应异常仍只通知；持独占使用锁复检后只启动托管版本，不停止或替换已有进程，与重开浏览器共用冷却、次数上限和熔断，原绑定 `ready` 才算恢复；daemon 已正常启动、仅浏览器未连接时记 `daemon_started`，只通知一次、不熔断，由连续两轮断连流程接手。
 - 2026-12-28 23:45：`lookup` 2.11.1：修复 YouTube 观看历史等 27 条命令因取出 Cookie 被 ego 拒绝而失败，改由页面自己填写登录令牌，`adapters check` 新增 `unsigned` 列出漏接命令；修复命令前带 `--` 时绕过 Space、升级后真实请求超时跳过回退、参数里出现站点名误触发该站点检查、审查期间重新部署适配文件被当成用户改动。MCP 改为按站点排队、最多三个站点并行，Space 与 Cookie 类失败给出明确原因和下一步；抖音缺失计数写成空值并保留真实的 0。同时合并重复的缓存、错误码与自动更新判断。
 - 2026-12-28 21:55：`lookup` 2.11.0：需要页面的 OpenCLI 站点命令全部改在 `ego-lite` 的自有 Space 内执行，沿用已登录账号，用完只关该 Space，不再经扩展弹出临时窗口；不需要页面的仍直接取。规则由 `scripts/opencli-space.mjs` 与 runner 强制，`opencli browser` 与调用者指定的 CDP 地址一律拒绝；人工登录改用 `scripts/ego-login.mjs`。去掉全部按 OpenCLI 版本号放行的判断，改由命令合约、中间层核对与真实请求决定；唯一例外是托管更新遇到大版本只提醒，由用户发起；旧的单平台原生加速实现退役。新增 `install-cli.py --opencli`，让系统 `opencli` 命令也走同一入口。两张架构图统一由 `assets/src/render.mjs` 渲染，版本或图源变化后未重画会被测试与自检拦下。

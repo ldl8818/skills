@@ -13,8 +13,8 @@ import tempfile
 import uuid
 
 CLIENTS = ('.agents', '.codex', '.claude', '.gemini', '.grok', '.workbuddy-ai', '.hermes', '.dsh',
-           '.gemini/config', '.gemini/antigravity', '.gemini/antigravity-cli')
-SHARED_CLIENTS = ('.codex', '.dsh', '.grok')
+           '.kimi-code', '.gemini/config', '.gemini/antigravity', '.gemini/antigravity-cli')
+SHARED_CLIENTS = ('.codex', '.dsh', '.grok', '.kimi-code')
 INTERNAL = ('agent-reach', 'opencli', 'opencli-browser', 'opencli-usage',
             'opencli-adapter-author', 'opencli-autofix', 'smart-search', 'ego-browser', 'web-access')
 
