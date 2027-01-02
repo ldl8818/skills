@@ -242,21 +242,21 @@ def receipt(reason, circuit=False):
         "access_denied": "巡检无权访问本机配置或状态，请检查权限。",
     }.get(reason, "无法确认原绑定的连接或安全空闲状态，请检查本机巡检记录。")
     # The card is for the owner, who doesn't know the bridge: what stopped working for him, and whether to act.
-    ask_ai = "让 AI「修一下 lookup 的浏览器连接」。"
+    ask_ai = "修一下 lookup 的浏览器连接"
     if circuit:
         title, happened = "搜索工具连不上浏览器，已停止自动处理", "搜索工具连不上它专用的浏览器 ego-lite，自动试过几次都没成，已经停手。"
-        todo = "让 AI「修好 lookup 的浏览器连接，再手动解除巡检熔断」。"
+        todo, ask_ai = "找 AI 修一下。", "修好 lookup 的浏览器连接，再手动解除巡检熔断"
     else:
         title, happened = "搜索工具连不上浏览器", "搜索工具连不上它专用的浏览器 ego-lite。"
         if reason in ("busy", "foreground", "user_control", "cooldown", "changed", "unconfirmed_schedule"):
-            todo = "先不用管，空下来会自动再试。"
+            todo, ask_ai = "先不用管，空下来会自动再试。", ""
         elif reason in ("daemon_started", "recovery_failed", "interrupted"):
-            todo = "打开 ego-lite，等一两分钟就会连上。还不行就" + ask_ai
+            todo = "打开 ego-lite，等一两分钟就会连上。还不行，就找 AI。"
         else:
-            todo = ask_ai
-    text = "\n".join(("**出了什么事**：" + happened,
-                      "**有什么影响**：小红书、X 这类要登录才能看的内容暂时抓不到，普通联网搜索照常。",
-                      "**要你做什么**：" + todo, "**给 AI 看的细节**：" + detail))
+            todo = "找 AI 修一下。"
+    # The hub's card shows the first line large and the step in colour; see ~/.agents/rules/task-scheduling.md.
+    text = "\n".join(("小红书、X 这类要登录才能看的内容暂时抓不到。", happened + "普通联网搜索照常。", "要你做：" + todo,
+                      *(["对 AI 说：" + ask_ai] if ask_ai else []), "小字：" + detail))
     notice = dict(title=title, text=text, key="lookup-bridge-watchdog", fyi=True)
     if reason == "storage":
         # Without a writable journal, let the hub deduplicate an open notice.

@@ -305,7 +305,7 @@ class Watchdog(unittest.TestCase):
                 self.restart.side_effect = failure
                 out = self.run_once()
                 self.assertIn("已停止自动处理", out)
-                self.assertIn("**有什么影响**", out)
+                self.assertIn("要你做：", out)
                 self.assertNotIn("sensitive", out)
                 state = w.load(self.store)
                 self.assertEqual((state["last"]["result"], state["circuit"]), ("recovery_failed", True))
