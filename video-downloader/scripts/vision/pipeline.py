@@ -241,6 +241,7 @@ def _run_keyframes(
         }
     allowed = confirm_cloud_upload(
         plan,
+        upload_paths=tuple(Path(x["path"]) for x in frames),
         confirmed=upload_confirmed,
         plan_only=plan_only,
         interactive=interactive,
@@ -381,6 +382,7 @@ def _run_full_video(
         }
     allowed = confirm_cloud_upload(
         plan,
+        upload_paths=tuple(Path(x["path"]) for x in items),
         confirmed=upload_confirmed,
         plan_only=plan_only,
         interactive=interactive,
@@ -674,6 +676,7 @@ def _run_agent_clips(
         }
     clips_allowed = confirm_cloud_upload(
         plan,
+        upload_paths=tuple(Path(x["path"]) for x in clip_items),
         confirmed=upload_confirmed,
         plan_only=False,
         interactive=interactive,

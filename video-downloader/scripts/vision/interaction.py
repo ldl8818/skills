@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
+from pathlib import Path
 from typing import Callable, TextIO
 
 
@@ -101,6 +103,7 @@ def confirm_cloud_upload(
     plan: dict,
     *,
     confirmed: bool,
+    upload_paths: tuple[Path, ...] = (),
     plan_only: bool,
     interactive: bool | None = None,
     input_fn: Callable[[str], str] = input,
@@ -122,6 +125,25 @@ def confirm_cloud_upload(
             "Non-interactive cloud analysis requires --confirm-cloud-upload. "
             "Use --vision-plan-only to inspect the upload plan without uploading."
         )
+    helper = Path.home() / ".local/bin/orca-confirm"
+    if input_fn is input and sys.stdin.isatty() and helper.is_file():
+        def snapshot():
+            result = []
+            for path in upload_paths:
+                stat = path.stat()
+                result.append((path.resolve(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+            return result
+
+        before = snapshot()
+        source = (plan.get("source") or {}).get("name", "")
+        preview = f"来源文件：{source}\n{format_upload_preview(plan)}"
+        answer = subprocess.run([str(helper), "video"], input=preview, stdout=subprocess.PIPE, text=True)
+        if answer.returncode != 0 or answer.stdout != "approved\n":
+            stream.write("未获得确认，未发起云端请求。\n")
+            return False
+        if snapshot() != before:
+            raise VisionInteractionError("待上传文件已变化，请重新检查上传计划。")
+        return True
     try:
         answer = input_fn("确认上传上述内容？[y/N]：").strip().lower()
     except (EOFError, KeyboardInterrupt) as exc:
