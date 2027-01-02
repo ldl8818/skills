@@ -241,10 +241,23 @@ def receipt(reason, circuit=False):
         "unsupported_package": "当前 opencli 不是官方安装包，已停止自动恢复。",
         "access_denied": "巡检无权访问本机配置或状态，请检查权限。",
     }.get(reason, "无法确认原绑定的连接或安全空闲状态，请检查本机巡检记录。")
-    status = "恢复已熔断" if circuit else "未自动恢复"
+    # The card is for the owner, who doesn't know the bridge: what stopped working for him, and whether to act.
+    ask_ai = "让 AI「修一下 lookup 的浏览器连接」。"
     if circuit:
-        detail += "确认正常后手动解除熔断。"
-    notice = dict(title="lookup Bridge " + status, text=detail, key="lookup-bridge-watchdog", fyi=True)
+        title, happened = "搜索工具连不上浏览器，已停止自动处理", "搜索工具连不上它专用的浏览器 ego-lite，自动试过几次都没成，已经停手。"
+        todo = "让 AI「修好 lookup 的浏览器连接，再手动解除巡检熔断」。"
+    else:
+        title, happened = "搜索工具连不上浏览器", "搜索工具连不上它专用的浏览器 ego-lite。"
+        if reason in ("busy", "foreground", "user_control", "cooldown", "changed", "unconfirmed_schedule"):
+            todo = "先不用管，空下来会自动再试。"
+        elif reason in ("daemon_started", "recovery_failed", "interrupted"):
+            todo = "打开 ego-lite，等一两分钟就会连上。还不行就" + ask_ai
+        else:
+            todo = ask_ai
+    text = "\n".join(("**出了什么事**：" + happened,
+                      "**有什么影响**：小红书、X 这类要登录才能看的内容暂时抓不到，普通联网搜索照常。",
+                      "**要你做什么**：" + todo, "**给 AI 看的细节**：" + detail))
+    notice = dict(title=title, text=text, key="lookup-bridge-watchdog", fyi=True)
     if reason == "storage":
         # Without a writable journal, let the hub deduplicate an open notice.
         notice.update(key="lookup-bridge-storage", fyi=False)
